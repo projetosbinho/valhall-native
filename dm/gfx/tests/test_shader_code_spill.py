@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from shader_code_spill import CodeRef, CodeSpill
+from shader_code_spill import CodeRef, CodeSpill, write_package_record
 
 
 class CodeSpillTests(unittest.TestCase):
@@ -34,6 +34,20 @@ class CodeSpillTests(unittest.TestCase):
             ref = spill.put(b"shader payload", "0123456789abcdef")
             self.assertEqual(ref.key, "0123456789abcdef")
             self.assertEqual(spill.read_prefix(ref, 6), b"shader")
+
+    def test_streaming_package_record_matches_legacy_format(self):
+        control = b"control-section"
+        code = b"shader-code-payload"
+        with CodeSpill(chunk_size=3) as spill:
+            ref = spill.put(code)
+            output = io.BytesIO()
+            write_package_record(spill, ref, control, output)
+        expected = bytearray(b"BTCDBTCD" + bytes(0x30))
+        import struct
+        struct.pack_into("<2I", expected, 0x28, len(control), len(code))
+        expected.extend(code)
+        expected.extend(control)
+        self.assertEqual(output.getvalue(), bytes(expected))
 
     def test_empty_payload(self):
         with CodeSpill() as spill:
