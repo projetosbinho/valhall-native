@@ -5599,9 +5599,7 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
             if not whole:
                 outs[name].write(EMPTY_RECORD)
             elif isinstance(code, shader_code_spill.CodeRef):
-                rec = bytearray(b'BTCDBTCD' + bytes(0x30))
-                struct.pack_into('<2I', rec, 0x28, len(ctl), code.length)
-                outs[name].write(rec); code_spill().copy_to(code, outs[name]); outs[name].write(ctl)
+                shader_code_spill.write_package_record(code_spill(), code, ctl, outs[name])
             else:
                 outs[name].write(package_record(ctl, code))
             kept += whole
