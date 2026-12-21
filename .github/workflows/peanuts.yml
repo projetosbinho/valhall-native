@@ -36,6 +36,8 @@ jobs:
           cache-dependency-path: .github/requirements/lint.txt
       - name: Install the packages the tools import
         run: python -m pip install -r .github/requirements/lint.txt
+      - name: Shader code spill unit tests
+        run: python dm/gfx/tests/test_shader_code_spill.py
       - name: Tests (peanuts/tests)
         run: |
           fail=0
@@ -51,8 +53,6 @@ jobs:
           cmake -S dm/peanuts/import -B "$RUNNER_TEMP/nximport" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/nximport" -j 4
           ctest --test-dir "$RUNNER_TEMP/nximport" --output-on-failure
-      - name: Shader code spill unit tests
-        run: python dm/gfx/tests/test_shader_code_spill.py
       - name: Profiles, runtime profile and runtime version
         run: |
           sh peanuts/scripts/check-profiles.sh
