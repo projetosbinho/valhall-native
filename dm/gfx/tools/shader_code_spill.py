@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import struct
 import tempfile
 from typing import BinaryIO, Iterator
 
@@ -92,6 +93,15 @@ class CodeSpill:
         """Copy a payload to a binary stream without materializing it whole."""
         for chunk in self.iter_chunks(ref):
             destination.write(chunk)
+
+def write_package_record(spill: CodeSpill, ref: CodeRef, control: bytes, destination: BinaryIO) -> None:
+    """Write the existing BTCDBTCD record format without materializing shader code."""
+    header = bytearray(b"BTCDBTCD" + bytes(0x30))
+    struct.pack_into("<2I", header, 0x28, len(control), ref.length)
+    destination.write(header)
+    spill.copy_to(ref, destination)
+    destination.write(control)
+
 
     def close(self) -> None:
         if not self._closed:
