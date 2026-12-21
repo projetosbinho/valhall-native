@@ -4299,9 +4299,8 @@ def ue_shaders(d, label, spill=None):
             out.append((where, st, ctl, code)); return
         key = skey(ctl, code)
         item = entry(where, st, ctl, code, key)
-        if item[4][2]:
-            ref = spill.put(item[3], key)
-            item = (item[0], item[1], item[2], ref, item[4])
+        ref = spill.put(item[3], key)
+        item = (item[0], item[1], item[2], ref, item[4])
         out.append(item)
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
