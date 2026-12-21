@@ -29,6 +29,12 @@ class CodeSpillTests(unittest.TestCase):
             spill.copy_to(ref, output)
             self.assertEqual(output.getvalue(), b"shader bytes")
 
+    def test_prefix_and_key_metadata(self):
+        with CodeSpill(chunk_size=2) as spill:
+            ref = spill.put(b"shader payload", "0123456789abcdef")
+            self.assertEqual(ref.key, "0123456789abcdef")
+            self.assertEqual(spill.read_prefix(ref, 6), b"shader")
+
     def test_empty_payload(self):
         with CodeSpill() as spill:
             ref = spill.put(b"")
