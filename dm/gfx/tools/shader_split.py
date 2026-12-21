@@ -82,6 +82,7 @@
 #   containers only, not whole (direct_targets, direct_file); its tables must still be the profile's, else the targeted scan of the whole files follows (log: 'direct split: ...')
 # Memory: the shaders are deduplicated by key as they are found (Shaders), and a large compressed container is inflated into a temporary file rather than memory (idrk_shaders); a file of
 #   RomFS over LARGE bytes prints 'progress: <done>/<total> <n>%' as it is read, when the scan runs in this process (J=1)
+#   Environment DM_SPLIT_CODE_SPILL_DIR=<dir>: put Unreal shader code spill files in this directory instead of the system temporary directory
 #   Environment DM_SPLIT_WORKER=<command> (the phone's split, PackService): the pool's workers (J > 1) are processes of that command, which runs Python as `python3 -c` does, fed over pipes
 #   (split_pool.py; the phone's Python has no python executable and no _multiprocessing: dm/peanuts/pack_worker's nxpack_worker through /system/bin/linker64); unset, concurrent.futures' process pool
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); dmsh_build uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see dmsh_build.py vs_pad)
@@ -5108,8 +5109,9 @@ def main():
         ooz_split.off(why, prof, mains)
         save(*split_once())
     finally:
-        oodle_close(); ooz_split.end()
-        if _CODE_SPILL is not None: _CODE_SPILL.close(); _CODE_SPILL = None
+        try: oodle_close(); ooz_split.end()
+        finally:
+            if _CODE_SPILL is not None: _CODE_SPILL.close(); _CODE_SPILL = None
 
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys
