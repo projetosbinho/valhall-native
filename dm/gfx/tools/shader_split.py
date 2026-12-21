@@ -96,7 +96,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak
 import shader_code_spill
 import shader_readers   # the archive and container readers scan_file_in tries by magic (ssr_<name>.py beside this file)
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
-_CODE_SPILL = None   # parent-process store for Unreal shader code; kept open through save()
+_CODE_SPILL: shader_code_spill.CodeSpill | None = None   # parent-process store for Unreal shader code; kept open through save()
+
+def code_spill():
+    if _CODE_SPILL is None: raise RuntimeError('shader code spill is not active')
+    return _CODE_SPILL
 # shader_groups is optional: without it every source is in the group "other" (group()). A profile of a game that draws through the Vulkan or OpenGL layer has none
 # (Hades, Balatro, Super Mario Galaxy 1 and 2): the split stopped with a KeyError before reading a file, so those games did not build (issue #1388)
 GROUPS, NOTE = GAME.pairs('shader_groups', ''), GAME.get('shader_note')
@@ -3947,7 +3951,7 @@ def separable_pairs(keys):
     All pairs would be 376 × 375 rows; the cover needs a few rows × 376. No single-stage vertex shader, no cover"""
     single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
     if not single: return set(), []
-    cover = pixel_input_cover({k: (_CODE_SPILL.read_prefix(v[3], 0x68) if isinstance(v[3], shader_code_spill.CodeRef) else v[3]) for k, v in keys.items() if v[1] == 'ps'})
+    cover = pixel_input_cover({k: (code_spill().read_prefix(v[3], 0x68) if isinstance(v[3], shader_code_spill.CodeRef) else v[3]) for k, v in keys.items() if v[1] == 'ps'})
     return {(v, p) for v in single for p in cover}, cover
 
 SMASH_ARC = struct.pack('<Q', 0xABCDEF9876543210)   # smash_arc.MAGIC (scan_file reads only the first bytes, without importing the reader)
@@ -4346,7 +4350,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     pairs = sorted(b for a, b, t in mesh_pairs if a == key)
     if not threads: return warn('control +0x58 thread count is 0')
     if st == 'ts': return {'local': [threads, 1, 1], 'shared': 0, 'mesh': [0, 0, payload], 'pair': pairs}
-    if isinstance(code, shader_code_spill.CodeRef): code = _CODE_SPILL.read(code)
+    if isinstance(code, shader_code_spill.CodeRef): code = code_spill().read(code)
     # the planes follow the output map in attribute order, one plane per output component: the point size (byte 0x35 bit 3, attribute 0x6c: Ocarina of Time's
     # point meshes store it in plane 0, before position), position and the generic vectors. Any other output-map bit (the other system values before position at
     # 0x30..0x35 bits 0..2, colours / clip distances after the generics) would be a plane whose meaning is not known and shift every one after it: none in Mario
@@ -4358,7 +4362,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     layout = [maxv, maxp, payload, *planes]
     flats, reads = set(), set()
     for ps in pairs:
-        pcode = (_CODE_SPILL.read_prefix(keys[ps][3], 0x38) if isinstance(keys[ps][3], shader_code_spill.CodeRef) else keys[ps][3]) if ps in keys else b''
+        pcode = (code_spill().read_prefix(keys[ps][3], 0x38) if isinstance(keys[ps][3], shader_code_spill.CodeRef) else keys[ps][3]) if ps in keys else b''
         if len(pcode) < 0x38: continue
         imap = [(pcode[0x18 + i // 4] >> (i % 4 * 2)) & 3 for i in range(128)]
         flats.add(tuple(4 + i for i in range(128) if imap[i] == 1 and 4 + i not in planes))
@@ -5105,7 +5109,7 @@ def main():
         save(*split_once())
     finally:
         oodle_close(); ooz_split.end()
-        _CODE_SPILL.close(); _CODE_SPILL = None
+        if _CODE_SPILL is not None: _CODE_SPILL.close(); _CODE_SPILL = None
 
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys
@@ -5595,7 +5599,7 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
             elif isinstance(code, shader_code_spill.CodeRef):
                 rec = bytearray(b'BTCDBTCD' + bytes(0x30))
                 struct.pack_into('<2I', rec, 0x28, len(ctl), code.length)
-                outs[name].write(rec); _CODE_SPILL.copy_to(code, outs[name]); outs[name].write(ctl)
+                outs[name].write(rec); code_spill().copy_to(code, outs[name]); outs[name].write(ctl)
             else:
                 outs[name].write(package_record(ctl, code))
             kept += whole
