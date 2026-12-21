@@ -93,8 +93,10 @@ import nup
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../games')); import game as _game
 from profile_guess import glsl_sources
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak
+import shader_code_spill
 import shader_readers   # the archive and container readers scan_file_in tries by magic (ssr_<name>.py beside this file)
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
+_CODE_SPILL = None   # parent-process store for Unreal shader code; kept open through save()
 # shader_groups is optional: without it every source is in the group "other" (group()). A profile of a game that draws through the Vulkan or OpenGL layer has none
 # (Hades, Balatro, Super Mario Galaxy 1 and 2): the split stopped with a KeyError before reading a file, so those games did not build (issue #1388)
 GROUPS, NOTE = GAME.pairs('shader_groups', ''), GAME.get('shader_note')
@@ -164,6 +166,7 @@ def key_ctl(ctl):
     return c[:KEY_SKIP[0]] + bytes(KEY_SKIP[1]) + c[KEY_SKIP[0] + KEY_SKIP[1]:] if KEY_SKIP[1] and KEY_SKIP[0] + KEY_SKIP[1] <= len(c) else c
 
 def skey(ctl, code):
+    if isinstance(code, shader_code_spill.CodeRef) and code.key is not None: return code.key
     return hashlib.sha256(key_ctl(ctl) + code).hexdigest()[:16]
 
 def same_shader(a, b):
@@ -3944,7 +3947,7 @@ def separable_pairs(keys):
     All pairs would be 376 × 375 rows; the cover needs a few rows × 376. No single-stage vertex shader, no cover"""
     single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
     if not single: return set(), []
-    cover = pixel_input_cover({k: v[3] for k, v in keys.items() if v[1] == 'ps'})
+    cover = pixel_input_cover({k: (_CODE_SPILL.read_prefix(v[3], 0x68) if isinstance(v[3], shader_code_spill.CodeRef) else v[3]) for k, v in keys.items() if v[1] == 'ps'})
     return {(v, p) for v in single for p in cover}, cover
 
 SMASH_ARC = struct.pack('<Q', 0xABCDEF9876543210)   # smash_arc.MAGIC (scan_file reads only the first bytes, without importing the reader)
@@ -4284,13 +4287,22 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p))): return m
     return None
 
-def ue_shaders(d, label):
+def ue_shaders(d, label, spill=None):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
     on the Mac with the game's own Oodle, uepak.py): each shader is an LSLG record holding one stage's code area and control section (uepak.lslg); the stage is the record's tag (SV vertex,
     SP pixel, SC compute), checked against the archive entry's frequency. The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs).
     Unreal Engine 5.6 for the Switch 2 (Orbitals: SF_GLSL_SWITCH2 / SP_GLSL_SWITCH2) keeps NVN2 records with no LSLG in the archives, as 5.4's cooked packages do (uepak.sage_record): the stage is
     then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain"""
     a, out = uepak.archive(d), []
+    def add(where, st, ctl, code):
+        if spill is None:
+            out.append((where, st, ctl, code)); return
+        key = skey(ctl, code)
+        item = entry(where, st, ctl, code, key)
+        if item[4][2]:
+            ref = spill.put(item[3], key)
+            item = (item[0], item[1], item[2], ref, item[4])
+        out.append(item)
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
         s = d[a['code'] + off:a['code'] + off + size]
@@ -4300,7 +4312,7 @@ def ue_shaders(d, label):
             if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            add(f'{label}#UE{i}', st, bytes(ctl), bytes(code))
             continue
         if not rec:
             sage = uepak.sage_record(s)
@@ -4309,13 +4321,13 @@ def ue_shaders(d, label):
             if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            add(f'{label}#UE{i}', st, bytes(ctl), bytes(code))
             continue
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} has tag {tag} but frequency {fr}')
         why = check(label, st, ctl, code)
         if why: red(f'{label}: shader {i} ({st}): {why}')
-        out.append((f'{label}#UE{i}', st, ctl, code))
+        add(f'{label}#UE{i}', st, ctl, code)
     return out
 
 def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
@@ -4335,6 +4347,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     pairs = sorted(b for a, b, t in mesh_pairs if a == key)
     if not threads: return warn('control +0x58 thread count is 0')
     if st == 'ts': return {'local': [threads, 1, 1], 'shared': 0, 'mesh': [0, 0, payload], 'pair': pairs}
+    if isinstance(code, shader_code_spill.CodeRef): code = _CODE_SPILL.read(code)
     # the planes follow the output map in attribute order, one plane per output component: the point size (byte 0x35 bit 3, attribute 0x6c: Ocarina of Time's
     # point meshes store it in plane 0, before position), position and the generic vectors. Any other output-map bit (the other system values before position at
     # 0x30..0x35 bits 0..2, colours / clip distances after the generics) would be a plane whose meaning is not known and shift every one after it: none in Mario
@@ -4346,7 +4359,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     layout = [maxv, maxp, payload, *planes]
     flats, reads = set(), set()
     for ps in pairs:
-        pcode = keys[ps][3] if ps in keys else b''
+        pcode = (_CODE_SPILL.read_prefix(keys[ps][3], 0x38) if isinstance(keys[ps][3], shader_code_spill.CodeRef) else keys[ps][3]) if ps in keys else b''
         if len(pcode) < 0x38: continue
         imap = [(pcode[0x18 + i // 4] >> (i % 4 * 2)) & 3 for i in range(128)]
         flats.add(tuple(4 + i for i in range(128) if imap[i] == 1 and 4 + i not in planes))
@@ -4367,9 +4380,13 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
 
 def var_pairs(found):
     """(vertex key, pixel key) within the same BNSH variation; (vertex key, pixel key, 'prog') within the same BAHS program variation (bahs_variations).
-    The tables stay separate; dmsh_build.py pads against both, as the pipeline prebuild uses both. found: a list of (where, stage, control, code), or a Shaders"""
+    The tables stay separate; dmsh_build.py pads against both, as the pipeline prebuild uses both. found may contain raw four-tuples or prepared five-tuples."""
     var = collections.defaultdict(dict)
-    for where, st, key in (found.seen if isinstance(found, Shaders) else ((w, s, skey(c, k)) for w, s, c, k in found)):
+    if isinstance(found, Shaders):
+        seen = found.seen
+    else:
+        seen = ((item[0], item[1], skey(item[2], item[3])) for item in found)
+    for where, st, key in seen:
         g = where if '#var' in where else BAHS_VAR.get(where)
         if g: var[g][st] = key
     out = {(v['vs'], v['ps']) + (('prog',) if '#BAHS#prog' in g else ()) for g, v in var.items() if 'vs' in v and 'ps' in v}
@@ -4648,7 +4665,16 @@ def uniq_keys(found):
     s = Shaders(); s.extend(found); return s.uniq
 
 def last_entries(found):   # {key: entry} of the last copy of each key, unchecked (main's and the host's saved shaders, as before)
-    return {k: entry(w, s, c, code, k) for w, s, c, code in found for k in [skey(c, code)]}
+    out = {}
+    for item in found:
+        if len(item) == 5:  # already prepared and spilled by ue_shaders
+            w, st, ctl, code, _ = item
+            out[skey(ctl, code)] = item
+        else:
+            w, st, ctl, code = item
+            key = skey(ctl, code)
+            out[key] = entry(w, st, ctl, code, key)
+    return out
 
 def nso_image(path):   # an NSO's image (dm/tools/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
@@ -5062,7 +5088,9 @@ def path_list(arg):
 # PEANUTS begin: the split with the ooz Oodle decoder first, when one is given (ooz_split.py), and with the game's own decoder again when ooz's output is not
 # the profile's: its tables differ from the profile's, or the split stopped while ooz was in use. ooz's output is written only once its tables are the profile's
 def main():
+    global _CODE_SPILL
     import ooz_split
+    _CODE_SPILL = shader_code_spill.CodeSpill(os.environ.get('DM_SPLIT_CODE_SPILL_DIR'))
     prof, mains = GAME.table('shader_map.tsv'), path_list(sys.argv[2])
     try:
         if not ooz_split.begin(prof, mains, os.environ.get('DM_SPLIT_RESUME')): return save(*split_once())
@@ -5078,6 +5106,7 @@ def main():
         save(*split_once())
     finally:
         oodle_close(); ooz_split.end()
+        _CODE_SPILL.close(); _CODE_SPILL = None
 
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys
@@ -5157,7 +5186,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         v1_names = []
         if not names:   # PEANUTS: version 1 archives (UE 4.20, Spyro Reignited Trilogy), zlib-compressed: decoded here, on the PC and on the phone alike (uepak.v1_archives)
             v1 = uepak.v1_archives(romfs, mains=[mainnso])
-            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
+            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}', _CODE_SPILL)
             names = v1_names = [nm for nm, _ in v1]
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
@@ -5170,7 +5199,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
         for nm in names:
-            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
+            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}', _CODE_SPILL)   # PEANUTS: v1_names were taken above
         results.append(('main', last_entries(found), var_pairs(found), {}))
     for romfs in dlc_v:
         name = os.path.basename(os.path.normpath(romfs))
@@ -5562,7 +5591,15 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
         for (name, *_), key in zip(t['rows'], t['order']):
             _, _, ctl, code, (_, _, whole) = keys[key]
             if name not in outs: outs[name] = open(os.path.join(pkg, name), 'wb')
-            outs[name].write(package_record(ctl, code) if whole else EMPTY_RECORD); kept += whole
+            if not whole:
+                outs[name].write(EMPTY_RECORD)
+            elif isinstance(code, shader_code_spill.CodeRef):
+                rec = bytearray(b'BTCDBTCD' + bytes(0x30))
+                struct.pack_into('<2I', rec, 0x28, len(ctl), code.length)
+                outs[name].write(rec); _CODE_SPILL.copy_to(code, outs[name]); outs[name].write(ctl)
+            else:
+                outs[name].write(package_record(ctl, code))
+            kept += whole
     finally:
         for f in outs.values(): f.close()
     sel = os.path.join(pkg, 'selected.txt')   # the keys whose code the package holds (DM_SPLIT_SELECTED): the phone's shaders step splits again when its selection needs others
