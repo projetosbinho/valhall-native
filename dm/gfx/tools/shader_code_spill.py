@@ -18,6 +18,7 @@ class CodeRef:
 
     offset: int
     length: int
+    key: str | None = None
 
 
 class CodeSpill:
@@ -40,14 +41,14 @@ class CodeSpill:
         if self._closed:
             raise ValueError("CodeSpill is closed")
 
-    def put(self, data: bytes | bytearray | memoryview) -> CodeRef:
-        """Append a bytes-like object and return its offset and length."""
+    def put(self, data: bytes | bytearray | memoryview, key: str | None = None) -> CodeRef:
+        """Append bytes and return their range, optionally retaining the precomputed shader key."""
         self._check_open()
         view = memoryview(data).cast("B")
         self._file.seek(0, os.SEEK_END)
         offset = self._file.tell()
         self._file.write(view)
-        return CodeRef(offset, len(view))
+        return CodeRef(offset, len(view), key)
 
     def _validate(self, ref: CodeRef) -> None:
         if not isinstance(ref, CodeRef):
@@ -74,6 +75,18 @@ class CodeSpill:
     def read(self, ref: CodeRef) -> bytes:
         """Materialize one payload; use iter_chunks for bounded-memory copying."""
         return b"".join(self.iter_chunks(ref))
+
+    def read_prefix(self, ref: CodeRef, length: int) -> bytes:
+        """Read at most the first length bytes without materializing the payload."""
+        self._check_open()
+        if length < 0:
+            raise ValueError("length must not be negative")
+        self._validate(ref)
+        self._file.seek(ref.offset)
+        data = self._file.read(min(ref.length, length))
+        if len(data) != min(ref.length, length):
+            raise OSError("unexpected end of shader spill file")
+        return data
 
     def copy_to(self, ref: CodeRef, destination: BinaryIO) -> None:
         """Copy a payload to a binary stream without materializing it whole."""
