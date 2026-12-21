@@ -94,6 +94,19 @@ class CodeSpill:
         for chunk in self.iter_chunks(ref):
             destination.write(chunk)
 
+    def close(self) -> None:
+        if not self._closed:
+            self._file.close()
+            self._closed = True
+
+    def __enter__(self) -> CodeSpill:
+        self._check_open()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+
 def write_package_record(spill: CodeSpill, ref: CodeRef, control: bytes, destination: BinaryIO) -> None:
     """Write the existing BTCDBTCD record format without materializing shader code."""
     header = bytearray(b"BTCDBTCD" + bytes(0x30))
@@ -101,16 +114,3 @@ def write_package_record(spill: CodeSpill, ref: CodeRef, control: bytes, destina
     destination.write(header)
     spill.copy_to(ref, destination)
     destination.write(control)
-
-
-def close(self) -> None:
-    if not self._closed:
-        self._file.close()
-        self._closed = True
-
-def __enter__(self) -> CodeSpill:
-    self._check_open()
-    return self
-
-def __exit__(self, exc_type, exc, tb) -> None:
-    self.close()
