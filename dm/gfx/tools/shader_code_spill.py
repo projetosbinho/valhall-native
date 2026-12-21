@@ -1,0 +1,93 @@
+"""Disk-backed storage for large shader code payloads.
+
+The split pipeline may need to retain many shader code areas at once. CodeSpill
+stores those areas in one temporary file and returns compact immutable ranges.
+The owner must keep the store open until all references have been consumed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+import tempfile
+from typing import BinaryIO, Iterator
+
+
+@dataclass(frozen=True, slots=True)
+class CodeRef:
+    """A byte range in its owning CodeSpill."""
+
+    offset: int
+    length: int
+
+
+class CodeSpill:
+    """Append-only temporary storage with bounded-size reads.
+
+    Instances are intentionally single-threaded: seek/read and append share one
+    file cursor. Use one instance per worker if concurrent access is needed.
+    """
+
+    def __init__(self, directory: str | None = None, chunk_size: int = 1 << 20):
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        if directory is not None:
+            os.makedirs(directory, exist_ok=True)
+        self._file: BinaryIO = tempfile.TemporaryFile(mode="w+b", dir=directory)
+        self._chunk_size = chunk_size
+        self._closed = False
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise ValueError("CodeSpill is closed")
+
+    def put(self, data: bytes | bytearray | memoryview) -> CodeRef:
+        """Append a bytes-like object and return its offset and length."""
+        self._check_open()
+        view = memoryview(data).cast("B")
+        self._file.seek(0, os.SEEK_END)
+        offset = self._file.tell()
+        self._file.write(view)
+        return CodeRef(offset, len(view))
+
+    def _validate(self, ref: CodeRef) -> None:
+        if not isinstance(ref, CodeRef):
+            raise TypeError("expected a CodeRef")
+        if ref.offset < 0 or ref.length < 0:
+            raise ValueError("invalid shader spill reference")
+        end = self._file.seek(0, os.SEEK_END)
+        if ref.offset + ref.length > end:
+            raise ValueError("shader spill reference is outside the file")
+
+    def iter_chunks(self, ref: CodeRef) -> Iterator[bytes]:
+        """Yield the referenced bytes in chunks no larger than chunk_size."""
+        self._check_open()
+        self._validate(ref)
+        remaining = ref.length
+        self._file.seek(ref.offset)
+        while remaining:
+            chunk = self._file.read(min(remaining, self._chunk_size))
+            if not chunk:
+                raise OSError("unexpected end of shader spill file")
+            remaining -= len(chunk)
+            yield chunk
+
+    def read(self, ref: CodeRef) -> bytes:
+        """Materialize one payload; use iter_chunks for bounded-memory copying."""
+        return b"".join(self.iter_chunks(ref))
+
+    def copy_to(self, ref: CodeRef, destination: BinaryIO) -> None:
+        """Copy a payload to a binary stream without materializing it whole."""
+        for chunk in self.iter_chunks(ref):
+            destination.write(chunk)
+
+    def close(self) -> None:
+        if not self._closed:
+            self._file.close()
+            self._closed = True
+
+    def __enter__(self) -> CodeSpill:
+        self._check_open()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
