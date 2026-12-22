@@ -260,6 +260,57 @@ class OodleHostDecodeToTests(unittest.TestCase):
         finally:
             host.err.close()
 
+    def test_decode_to_rejects_invalid_block_before_protocol_io(self):
+        for block, error in ((0, ValueError), (-1, ValueError),
+                             (True, TypeError), (False, TypeError),
+                             (1.5, TypeError), ("4", TypeError)):
+            with self.subTest(block=block):
+                host = self.fake_host(struct.pack("<Q", 0))
+                try:
+                    with self.assertRaises(error):
+                        host.decode_to(b"x", 0, io.BytesIO(), block=block)
+                    self.assertEqual(host.p.stdin.getvalue(), b"")
+                    self.assertEqual(host.p.stdout.read_sizes, [])
+                    self.assertEqual(host.n, 0)
+                finally:
+                    host.err.close()
+
+    def test_decode_to_handles_partial_output_writes(self):
+        raw = b"decoded data written in short pieces"
+        host = self.fake_host(struct.pack("<Q", len(raw)) + raw)
+
+        class PartialWriter:
+            def __init__(self):
+                self.data = bytearray()
+
+            def write(self, value):
+                part = bytes(value[:2])
+                self.data.extend(part)
+                return len(part)
+
+        out = PartialWriter()
+        try:
+            host.decode_to(b"packed", len(raw), out, block=5)
+            self.assertEqual(bytes(out.data), raw)
+            self.assertEqual(host.n, 1)
+        finally:
+            host.err.close()
+
+    def test_decode_to_rejects_output_writer_without_progress(self):
+        raw = b"decoded"
+        host = self.fake_host(struct.pack("<Q", len(raw)) + raw)
+
+        class StalledWriter:
+            def write(self, value):
+                return 0
+
+        try:
+            with self.assertRaisesRegex(OSError, "no valid progress"):
+                host.decode_to(b"packed", len(raw), StalledWriter(), block=3)
+            self.assertEqual(host.n, 0)
+        finally:
+            host.err.close()
+
 
 
 if __name__ == '__main__':
