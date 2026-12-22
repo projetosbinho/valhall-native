@@ -2,6 +2,7 @@ package org.valhall.monitor
 
 import android.app.Service
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.IBinder
 import android.view.Gravity
@@ -62,6 +63,7 @@ class ShaderMonitorOverlayService : Service() {
         val opacityBar = SeekBar(this).apply {
             max = 100
             progress = 100
+            thumb?.mutate()?.setTint(Color.WHITE)
             contentDescription = "Ajustar opacidade da janela"
         }
         fun applyOpacity(value: Int) {
