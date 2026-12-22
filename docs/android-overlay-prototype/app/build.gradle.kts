@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "org.valhall.native.monitor"
+    namespace = "org.valhall.monitor"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "org.valhall.native.monitor"
+        applicationId = "org.valhall.monitor"
         minSdk = 23
         targetSdk = 32
         versionCode = 1
