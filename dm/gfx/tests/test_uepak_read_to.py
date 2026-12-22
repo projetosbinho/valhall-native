@@ -91,6 +91,75 @@ class BufferTrackingWriter(io.BytesIO):
         return super().write(data)
 
 
+class IoLibraryTablesTests(unittest.TestCase):
+    def fixture(self, hw=20, maps=((0, 2),), groups=((0, 2, 6, 6),),
+                entries=(0, 1), indices=(0, 1), shader_count=2, group_ids=(b'g' * 12,)):
+        out = bytearray(struct.pack('<I', 1))
+        out += struct.pack('<I', len(maps)) + b'm' * (hw * len(maps))
+        out += struct.pack('<I', shader_count) + b'h' * (hw * shader_count)
+        out += struct.pack('<I', len(group_ids)) + b''.join(group_ids)
+        out += struct.pack('<I', len(maps))
+        for first, count in maps: out += struct.pack('<II', first, count)
+        out += struct.pack('<I', len(entries))
+        for e in entries: out += struct.pack('<Q', e)
+        out += struct.pack('<I', len(groups))
+        for group in groups: out += struct.pack('<IIII', *group)
+        out += struct.pack('<I', len(indices))
+        for index in indices: out += struct.pack('<I', index)
+        return bytes(out)
+
+    def test_valid_tables_accept_both_hash_widths(self):
+        for hw in uepak.IO_LIBRARY_HASH_WIDTHS:
+            with self.subTest(hash_width=hw):
+                parsed = uepak.io_library_tables(self.fixture(hw), hw, 'fixture')
+                self.assertEqual(parsed[1], 2)
+                self.assertEqual(len(parsed[0]), hw)
+                self.assertEqual(len(parsed[2]), hw * 2)
+                self.assertEqual(parsed[-1], [0, 1])
+
+    def test_rejects_truncated_tables_and_trailing_bytes(self):
+        raw = self.fixture()
+        with self.assertRaises(ValueError):
+            uepak.io_library_tables(raw[:-1], 20, 'truncated fixture')
+        with self.assertRaisesRegex(ValueError, 'does not parse'):
+            uepak.io_library_tables(raw + b'x', 20, 'trailing fixture')
+
+    def test_rejects_map_index_range_outside_index_table(self):
+        raw = self.fixture(maps=((1, 2),))
+        with self.assertRaisesRegex(ValueError, 'shader map 0 index range'):
+            uepak.io_library_tables(raw, 20, 'bad map')
+
+    def test_rejects_group_index_range_outside_index_table(self):
+        raw = self.fixture(groups=((1, 2, 6, 6),))
+        with self.assertRaisesRegex(ValueError, 'shader group 0 index range'):
+            uepak.io_library_tables(raw, 20, 'bad group')
+
+    def test_rejects_shader_index_outside_entry_table(self):
+        raw = self.fixture(indices=(0, 2))
+        with self.assertRaisesRegex(ValueError, 'names shader 2 of 2'):
+            uepak.io_library_tables(raw, 20, 'bad shader index')
+
+    def test_rejects_shader_listed_in_multiple_groups(self):
+        raw = self.fixture(groups=((0, 1, 6, 6), (1, 1, 6, 6)),
+                           entries=(0, 16), group_ids=(b'a' * 12, b'b' * 12))
+        with self.assertRaisesRegex(ValueError, 'listed in more than one group'):
+            uepak.io_library_tables(raw, 20, 'duplicate shader')
+
+    def test_rejects_shader_missing_from_group_tables(self):
+        raw = self.fixture(groups=((0, 1, 6, 6),))
+        with self.assertRaisesRegex(ValueError, '1 shaders are not assigned'):
+            uepak.io_library_tables(raw, 20, 'unassigned shader')
+
+    def test_rejects_entry_group_id_mismatch(self):
+        raw = self.fixture(entries=(16, 1))
+        with self.assertRaisesRegex(ValueError, 'listed in group 0 but its entry names another'):
+            uepak.io_library_tables(raw, 20, 'wrong group')
+
+    def test_rejects_unsupported_hash_width(self):
+        with self.assertRaisesRegex(ValueError, 'unsupported hash width'):
+            uepak.io_library_tables(self.fixture(), 12, 'unknown hashes')
+
+
 class TocReadToTests(unittest.TestCase):
     def fake_toc(self, raw, method=''):
         toc = uepak.Toc.__new__(uepak.Toc)
