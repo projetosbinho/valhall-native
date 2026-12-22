@@ -42,6 +42,7 @@ def main():
     key_current, _ = tracemalloc.get_traced_memory()
     before_rss = peak_rss_bytes()
 
+    tracemalloc.reset_peak()  # isolate the index phase from key discovery
     index_started = time.perf_counter()
     pak = uepak.Pak(args.pak, key)
     index_seconds = time.perf_counter() - index_started
