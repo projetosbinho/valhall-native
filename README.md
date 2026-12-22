@@ -80,3 +80,24 @@ Valhall Native is released under **GPL-3.0**.
 * **Frame Generation:** **ZeroFG** (`Apache-2.0`) and `lsfg-vk` / **Eden** components (`GPL-3.0-or-later`).
 * **Upstream Lineage:** Fork of **Peanuts Native** (`igawa6`, GPL-3.0) and **Banana Native** (`moceure`, GPL-3.0), based on **nxnative** (`seedds`, MIT).
 * See [UPSTREAM_README.md](UPSTREAM_README.md), [android/NOTICE.md](android/NOTICE.md), and [dm/third_party/README.md](dm/third_party/README.md) for full upstream documentation and third-party licenses.
+
+
+## Shader Memory Spill — Project Progress
+
+Progress is tracked against explicit acceptance gates for the shader-memory work in the `fix/shader-memory-spill` branch. This is a weighted engineering checklist, not a claim of measured device-RAM improvement. Update the status and percentage when evidence changes.
+
+| Acceptance gate | Weight | Status | Credit |
+|---|---:|---|---:|
+| Streaming/spill implementation and integration review | 25% | Implemented; code review/validation ongoing | 20% |
+| Dedicated shader spill and I/O regression tests | 15% | Passed in latest Peanuts workflow | 15% |
+| Android host build and protected-file checks | 10% | Passed | 10% |
+| General Peanuts test suite | 15% | Running; not yet concluded | 5% |
+| Importer tests and profile/runtime checks | 10% | Pending workflow stages | 0% |
+| Real IoStore/Pak fixture coverage and parser validation | 10% | Needs broader real-format validation | 0% |
+| On-device peak-RAM profiling and gameplay validation | 10% | Not yet measured | 0% |
+| Final review, documented results, and PR readiness | 5% | Pending | 0% |
+| **Total** | **100%** |  | **50%** |
+
+**Current tracked progress: 50%.** This value is intentionally conservative and reflects completed gates plus limited credit for work in progress. Passing host tests does not prove lower peak RAM on a physical device; that requires before/after profiling under the same workload.
+
+**Live checks:** [Peanuts workflow](https://github.com/projetoskleberson/valhall-native/actions/runs/51104539462) · [Android host build](https://github.com/projetoskleberson/valhall-native/actions/runs/51104541774) · [Pull request #1](https://github.com/projetoskleberson/valhall-native/pull/1)
