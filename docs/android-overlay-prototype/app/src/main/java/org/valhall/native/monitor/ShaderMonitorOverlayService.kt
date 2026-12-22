@@ -138,7 +138,7 @@ class ShaderMonitorOverlayService : Service() {
         }
         val sizeBar = SeekBar(this).apply {
             max = 100
-            progress = 50
+            progress = 40
             thumb?.mutate()?.setTint(Color.WHITE)
             progressTintList = android.content.res.ColorStateList.valueOf(0xFF8D9CFF.toInt())
             thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
@@ -170,6 +170,17 @@ class ShaderMonitorOverlayService : Service() {
             isClickable = true
             isFocusable = true
         }
+        val sizeButton = TextView(this).apply {
+            text = "↗"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = circularGlow()
+            elevation = dp(7).toFloat()
+            contentDescription = "Mostrar controle de tamanho"
+            isClickable = true
+            isFocusable = true
+        }
         val opacityButton = TextView(this).apply {
             text = "✦"
             textSize = 18f
@@ -182,6 +193,9 @@ class ShaderMonitorOverlayService : Service() {
             isFocusable = true
         }
         footer.addView(resizeHandle, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+            marginEnd = dp(9)
+        })
+        footer.addView(sizeButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
             marginEnd = dp(9)
         })
         footer.addView(opacityButton, LinearLayout.LayoutParams(dp(36), dp(36)))
@@ -215,6 +229,13 @@ class ShaderMonitorOverlayService : Service() {
                 return false
             }
         })
+
+        sizeButton.setOnClickListener {
+            val show = sizeRow.visibility != View.VISIBLE
+            sizeRow.visibility = if (show) View.VISIBLE else View.GONE
+            sizeButton.contentDescription =
+                if (show) "Ocultar controle de tamanho" else "Mostrar controle de tamanho"
+        }
 
         opacityButton.setOnClickListener {
             val show = opacityRow.visibility != View.VISIBLE
