@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
@@ -13,10 +14,28 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 
-/** Draggable overlay with an adjustable opacity control. Progress remains a fixed estimate. */
+/** Draggable glass-style progress panel with an on-demand opacity control. */
 class ShaderMonitorOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var overlay: View? = null
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun glassBackground(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0xE91B2942.toInt(), 0xE91A2038.toInt(), 0xE9261E45.toInt())
+    ).apply {
+        cornerRadius = dp(22).toFloat()
+        setStroke(dp(1), 0xCC789BFF.toInt())
+    }
+
+    private fun circularGlow(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0xEE526DFF.toInt(), 0xEE9A62FF.toInt())
+    ).apply {
+        shape = GradientDrawable.OVAL
+        setStroke(dp(1), 0xFFE2E8FF.toInt())
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -28,74 +47,11 @@ class ShaderMonitorOverlayService : Service() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 14, 18, 14)
-            setBackgroundColor(0xEE182331.toInt())
+            setPadding(dp(16), dp(13), dp(16), dp(10))
+            background = glassBackground()
+            elevation = dp(18).toFloat()
+            minimumWidth = dp(250)
         }
-        val dragHandle = TextView(this).apply {
-            text = "Valhall · Shader Memory   ⠿"
-            setTextColor(0xFFE7EFF8.toInt())
-            textSize = 14f
-            setPadding(0, 0, 0, 10)
-        }
-        root.addView(dragHandle)
-        root.addView(TextView(this).apply {
-            text = "Progresso técnico: 50%"
-            setTextColor(0xFF55D6A1.toInt())
-            textSize = 18f
-        })
-        root.addView(TextView(this).apply {
-            text = "Opacidade"
-            setTextColor(0xFF9FB0C2.toInt())
-            textSize = 12f
-            setPadding(0, 10, 0, 0)
-        })
-
-        val opacityRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val opacityValue = TextView(this).apply {
-            text = "100%"
-            textSize = 12f
-            setTextColor(0xFFE7EFF8.toInt())
-            setPadding(8, 0, 0, 0)
-        }
-        val opacityBar = SeekBar(this).apply {
-            max = 100
-            progress = 100
-            thumb?.mutate()?.setTint(Color.WHITE)
-            contentDescription = "Ajustar opacidade da janela"
-        }
-        fun applyOpacity(value: Int) {
-            val clamped = value.coerceIn(0, 100)
-            val alpha = 0.35f + (clamped / 100f) * 0.65f
-            root.alpha = alpha
-            opacityValue.text = "$clamped%"
-        }
-        opacityBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                applyOpacity(progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-        opacityRow.addView(opacityBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        opacityRow.addView(opacityValue)
-        root.addView(opacityRow)
-
-        root.addView(TextView(this).apply {
-            text = "Arraste pelo título · toque X para fechar"
-            setTextColor(0xFF9FB0C2.toInt())
-            textSize = 11f
-            setPadding(0, 8, 0, 0)
-        })
-        root.addView(TextView(this).apply {
-            text = "X"
-            setTextColor(0xFFFF7272.toInt())
-            textSize = 18f
-            gravity = Gravity.END
-            setOnClickListener { stopSelf() }
-        })
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -105,10 +61,114 @@ class ShaderMonitorOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 160
+            x = dp(24)
+            y = dp(160)
+            alpha = 0.96f
         }
-        dragHandle.setOnTouchListener(object : View.OnTouchListener {
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "Varal Shader Memory"
+            setTextColor(0xFFF0F3FF.toInt())
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, 0, dp(8), dp(10))
+        }
+        val close = TextView(this).apply {
+            text = "×"
+            setTextColor(0xFFFFA0B4.toInt())
+            textSize = 25f
+            gravity = Gravity.CENTER
+            contentDescription = "Fechar painel"
+            setOnClickListener { stopSelf() }
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(close, LinearLayout.LayoutParams(dp(32), dp(32)))
+        root.addView(header)
+
+        root.addView(View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0x006F8DFF, 0xCC8B78FF.toInt(), 0x006F8DFF)
+            )
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            bottomMargin = dp(12)
+        })
+
+        root.addView(TextView(this).apply {
+            text = "Progresso: 50%"
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 23f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(1), 0, dp(5))
+        })
+
+        val opacityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        val opacityBar = SeekBar(this).apply {
+            max = 100
+            progress = 95
+            thumb?.mutate()?.setTint(Color.WHITE)
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF8D9CFF.toInt())
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            contentDescription = "Ajustar transparência do painel"
+        }
+        val opacityValue = TextView(this).apply {
+            text = "95%"
+            textSize = 11f
+            setTextColor(0xFFE8E9FF.toInt())
+            setPadding(dp(7), 0, 0, 0)
+        }
+        opacityRow.addView(opacityBar, LinearLayout.LayoutParams(0, dp(36), 1f))
+        opacityRow.addView(opacityValue)
+        root.addView(opacityRow)
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(5), 0, 0)
+        }
+        val opacityButton = TextView(this).apply {
+            text = "✦"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = circularGlow()
+            elevation = dp(7).toFloat()
+            contentDescription = "Mostrar controle de transparência"
+            isClickable = true
+            isFocusable = true
+        }
+        footer.addView(opacityButton, LinearLayout.LayoutParams(dp(36), dp(36)))
+        root.addView(footer)
+
+        opacityButton.setOnClickListener {
+            val show = opacityRow.visibility != View.VISIBLE
+            opacityRow.visibility = if (show) View.VISIBLE else View.GONE
+            opacityButton.contentDescription =
+                if (show) "Ocultar controle de transparência" else "Mostrar controle de transparência"
+        }
+
+        opacityBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val clamped = progress.coerceIn(0, 100)
+                params.alpha = 0.35f + (clamped / 100f) * 0.65f
+                opacityValue.text = "$clamped%"
+                if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        // Drag from the title area without interfering with the close or sparkle controls.
+        title.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0
             private var startY = 0
             private var touchX = 0f
@@ -125,7 +185,7 @@ class ShaderMonitorOverlayService : Service() {
                     MotionEvent.ACTION_MOVE -> {
                         params.x = startX + (event.rawX - touchX).toInt()
                         params.y = startY + (event.rawY - touchY).toInt()
-                        windowManager.updateViewLayout(root, params)
+                        if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
