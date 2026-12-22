@@ -14,7 +14,11 @@ import shader_split as split
 
 class ShaderSplitSpillParityTests(unittest.TestCase):
     def test_ue_archive_records_are_byte_identical_with_spill(self):
-        control = b'control-section-for-parity'
+        # ctl_len() reads the section size at +0x20 and expects the normal
+        # Unreal control-section minimum (0x880 bytes) for this fixture.
+        control = bytearray(0x880)
+        control[0x20:0x24] = (0x880).to_bytes(4, 'little')
+        control = bytes(control)
         code = b'GLSL shader payload with embedded bytes'
         archive = {'code': 0, 'shaders': [(0, len(code), len(code), 0)]}
 
