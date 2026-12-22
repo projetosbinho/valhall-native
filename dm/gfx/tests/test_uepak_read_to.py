@@ -35,6 +35,15 @@ class PakReadToTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), raw)
         self.assertEqual(pak.read('archive'), raw)
 
+    def test_compressed_pak_rejects_missing_blocks_for_raw_size(self):
+        raw_block = b\"abcd\"
+        packed = zlib.compress(raw_block)
+        entry = dict(off=0, raw=8, size=len(packed), method='Zlib', encrypted=0,
+                     block_size=4, blocks=[(0, len(packed))])
+        pak = self.fake_pak(entry, packed)
+        with self.assertRaisesRegex(ValueError, 'undecoded bytes after its pak blocks'):
+            pak.read_to('truncated-block-list', io.BytesIO())
+
     def test_oodle_job_streams_spooled_shader_payloads(self):
         with tempfile.TemporaryFile() as spool:
             first = b"shader-one"
