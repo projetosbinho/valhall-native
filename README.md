@@ -77,7 +77,7 @@ Progress is tracked against explicit acceptance gates for the shader-memory work
 
 **Current tracked progress: 50%.** This value is intentionally conservative and reflects completed gates plus limited credit for work in progress. Passing host tests does not prove lower peak RAM on a physical device; that requires before/after profiling under the same workload.
 
-**Live checks:** [Peanuts workflow](https://github.com/projetoskleberson/valhall-native/actions/runs/51180780786) · [Android host build](https://github.com/projetoskleberson/valhall-native/actions/runs/51180780741) · [Pull request #1](https://github.com/projetoskleberson/valhall-native/pull/1)
+**Live checks:** [Peanuts workflow](https://github.com/projetoskleberson/valhall-native/actions/runs/51182964810) · [Android host build](https://github.com/projetoskleberson/valhall-native/actions/runs/51182964808) · [Pull request #1](https://github.com/projetoskleberson/valhall-native/pull/1)
 
 ## Support & Community / Comunidad y Apoyo
 
