@@ -190,6 +190,12 @@ class TocConstructorValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'truncated IoStore TOC header'):
             self.parse(uepak.TOC_MAGIC + b'\\x03' * 20)
 
+    def test_rejects_header_size_beyond_file(self):
+        raw = bytearray(self.fixture())
+        struct.pack_into('<I', raw, 20, len(raw) + 1)
+        with self.assertRaisesRegex(ValueError, 'invalid IoStore header size'):
+            self.parse(bytes(raw))
+
     def test_rejects_header_size_below_fixed_header(self):
         with self.assertRaisesRegex(ValueError, 'invalid IoStore header size'):
             self.parse(self.fixture(header_size=100))
