@@ -5204,7 +5204,13 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
         for nm in names:
-            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}', _CODE_SPILL)   # PEANUTS: v1_names were taken above
+            if nm not in v1_names:
+                # PEANUTS: decoded Unreal shader archives can be multi-gigabyte; map the file so ue_shaders slices one shader at a time.
+                import mmap
+                with open(os.path.join(ued, nm), 'rb') as f:
+                    size = f.seek(0, 2)
+                    with mmap.mmap(f.fileno(), size, access=mmap.ACCESS_READ) as d:
+                        found += ue_shaders(d, f'/ue_shaders/{nm}', _CODE_SPILL)   # v1_names were taken above
         results.append(('main', last_entries(found), var_pairs(found), {}))
     for romfs in dlc_v:
         name = os.path.basename(os.path.normpath(romfs))
