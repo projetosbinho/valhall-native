@@ -93,6 +93,8 @@ class TocReadToTests(unittest.TestCase):
             toc.blocks = [(0, len(raw), len(raw), 0)]
             toc.methods = []
             toc.ucas = lambda part: io.BytesIO(raw)
+        toc.block_offsets = [0]
+        for _, _, size, _ in toc.blocks: toc.block_offsets.append(toc.block_offsets[-1] + size)
         return toc
 
     def test_toc_read_to_streams_stored_chunk_and_read_wraps(self):
@@ -150,6 +152,17 @@ class TocReadToTests(unittest.TestCase):
             self.assertTrue(out.getvalue().endswith(raw))
         finally:
             uepak.io_library_tables = original
+
+    def test_toc_read_to_uses_actual_raw_block_offsets(self):
+        raw = b'abcdefg'
+        toc = self.fake_toc(raw)
+        toc.block_size = 4
+        toc.blocks = [(0, 4, 4, 0), (4, 3, 3, 0)]
+        toc.block_offsets = [0, 4, 7]
+        toc.ranges[0] = (2, 4)
+        out = io.BytesIO()
+        self.assertEqual(toc.read_to(0, out), 4)
+        self.assertEqual(out.getvalue(), b'cdef')
 
     def test_toc_read_to_decodes_compressed_chunk(self):
         raw = b'IoStore-block-' * 30
