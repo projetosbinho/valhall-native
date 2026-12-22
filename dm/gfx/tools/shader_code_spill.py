@@ -13,6 +13,18 @@ import tempfile
 from typing import BinaryIO, Iterator
 
 
+def _write_all(destination: BinaryIO, data: bytes | bytearray | memoryview) -> None:
+    """Write every byte, handling short writes and rejecting invalid progress."""
+    view = memoryview(data).cast("B")
+    written = 0
+    while written < len(view):
+        count = destination.write(view[written:])
+        if (isinstance(count, bool) or not isinstance(count, int)
+                or count <= 0 or count > len(view) - written):
+            raise OSError("output stream made no valid progress while writing shader data")
+        written += count
+
+
 @dataclass(frozen=True, slots=True)
 class CodeRef:
     """A byte range in its owning CodeSpill."""
@@ -48,7 +60,15 @@ class CodeSpill:
         view = memoryview(data).cast("B")
         self._file.seek(0, os.SEEK_END)
         offset = self._file.tell()
-        self._file.write(view)
+        try:
+            _write_all(self._file, view)
+        except Exception:
+            # A failed append must not leave an unreachable partial tail before
+            # the next reference is allocated.
+            self._file.seek(offset)
+            self._file.truncate()
+            self._file.seek(0, os.SEEK_END)
+            raise
         return CodeRef(offset, len(view), key)
 
     def _validate(self, ref: CodeRef) -> None:
@@ -92,7 +112,7 @@ class CodeSpill:
     def copy_to(self, ref: CodeRef, destination: BinaryIO) -> None:
         """Copy a payload to a binary stream without materializing it whole."""
         for chunk in self.iter_chunks(ref):
-            destination.write(chunk)
+            _write_all(destination, chunk)
 
     def close(self) -> None:
         if not self._closed:
@@ -111,6 +131,6 @@ def write_package_record(spill: CodeSpill, ref: CodeRef, control: bytes, destina
     """Write the existing BTCDBTCD record format without materializing shader code."""
     header = bytearray(b"BTCDBTCD" + bytes(0x30))
     struct.pack_into("<2I", header, 0x28, len(control), ref.length)
-    destination.write(header)
+    _write_all(destination, header)
     spill.copy_to(ref, destination)
-    destination.write(control)
+    _write_all(destination, control)
