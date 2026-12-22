@@ -1,0 +1,19 @@
+{
+  "name": "Valhall Native Shader Memory Monitor",
+  "short_name": "Shader Monitor",
+  "description": "Painel de progresso e CI da branch shader memory spill.",
+  "start_url": "./shader-memory-monitor.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101722",
+  "theme_color": "#101722",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./shader-memory-monitor-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
