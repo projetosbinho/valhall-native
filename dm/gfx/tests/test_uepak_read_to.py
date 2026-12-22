@@ -158,6 +158,18 @@ class TocReadToTests(unittest.TestCase):
         self.assertEqual(toc.read_to(0, out), len(raw))
         self.assertEqual(out.getvalue(), raw)
 
+    def test_toc_read_to_rejects_invalid_chunk_ranges(self):
+        toc = self.fake_toc(b'valid')
+        out = io.BytesIO()
+        with self.assertRaises(IndexError):
+            toc.read_to(1, out)
+        toc.ranges[0] = (0, 100)
+        with self.assertRaisesRegex(ValueError, 'exceeds stream size'):
+            toc.read_to(0, out)
+        toc.ranges[0] = (-1, 1)
+        with self.assertRaisesRegex(ValueError, 'negative range'):
+            toc.read_to(0, out)
+
 
 if __name__ == '__main__':
     unittest.main()
