@@ -140,7 +140,7 @@ class IoLibraryTablesTests(unittest.TestCase):
             uepak.io_library_tables(raw, 20, 'bad shader index')
 
     def test_rejects_shader_listed_in_multiple_groups(self):
-        raw = self.fixture(groups=((0, 1, 6, 6), (1, 1, 6, 6)),
+        raw = self.fixture(groups=((0, 1, 6, 6), (0, 1, 6, 6)),
                            entries=(0, 16), group_ids=(b'a' * 12, b'b' * 12))
         with self.assertRaisesRegex(ValueError, 'listed in more than one group'):
             uepak.io_library_tables(raw, 20, 'duplicate shader')
