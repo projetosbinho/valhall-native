@@ -169,6 +169,11 @@ class TocReadToTests(unittest.TestCase):
         toc.ranges[0] = (-1, 1)
         with self.assertRaisesRegex(ValueError, 'negative range'):
             toc.read_to(0, out)
+        toc.ranges[0] = (0, 0)
+        self.assertEqual(toc.read_to(0, out), 0)
+        toc.block_size = 0
+        with self.assertRaisesRegex(ValueError, 'invalid IoStore block size'):
+            toc.read_to(0, out)
 
 
 if __name__ == '__main__':
