@@ -19,10 +19,10 @@ class PakReadToTests(unittest.TestCase):
 
     def test_zlib_blocks_stream_to_output_and_match_read(self):
         raw = b'archive-data-' * 100
-        blocks = [zlib.compress(raw[:500]), zlib.compress(raw[500:])]
+        blocks = [zlib.compress(raw[i:i + 500]) for i in range(0, len(raw), 500)]
         entry = dict(off=0, raw=len(raw), size=sum(map(len, blocks)), method='Zlib',
                      encrypted=0, block_size=500,
-                     blocks=[(0, len(blocks[0])), (len(blocks[0]), len(blocks[1]))])
+                     blocks=[(sum(len(b) for b in blocks[:i]), len(b)) for i, b in enumerate(blocks)])
         pak = self.fake_pak(entry, b''.join(blocks))
         # read_at must return the requested block from the concatenated fixture
         stored = b''.join(blocks)
