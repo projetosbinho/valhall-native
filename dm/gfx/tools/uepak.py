@@ -579,6 +579,9 @@ class Toc:
             e = b[o + 12 * i:o + 12 * i + 12]
             self.blocks.append((int.from_bytes(e[:5], 'little'), int.from_bytes(e[5:8], 'little'), int.from_bytes(e[8:11], 'little'), e[11]))
         o += 12 * nblk
+        # Keep cumulative decoded offsets: IoStore block raw sizes need not be inferred from the header block_size.
+        self.block_offsets = [0]
+        for _, _, raw, _ in self.blocks: self.block_offsets.append(self.block_offsets[-1] + raw)
         self.methods = [b[o + mlen * i:o + mlen * (i + 1)].rstrip(b'\0').decode('latin1') for i in range(nmeth)]
         o += mlen * nmeth
         # the directory index follows unless a signature comes first (flag 4); an encrypted container's (flag 2) is encrypted with the data's key (DRAGON BALL Sparking! ZERO), b'' without it
@@ -621,12 +624,16 @@ class Toc:
         if self.block_size <= 0: raise ValueError(f'{self.path}: invalid IoStore block size {self.block_size}')
         off, ln = self.ranges[i]
         if off < 0 or ln < 0: raise ValueError(f'{self.path}: chunk {i} has a negative range')
-        stream_size = sum(block[2] for block in self.blocks)
+        stream_size = self.block_offsets[-1]
         if off + ln > stream_size: raise ValueError(f'{self.path}: chunk {i} range {off:#x}..{off + ln:#x} exceeds stream size {stream_size:#x}')
-        first = off // self.block_size
-        skip, left = off - first * self.block_size, ln
-        for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
-            at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
+        import bisect
+        skip, left = off, ln
+        first = bisect.bisect_right(self.block_offsets, off) - 1
+        for k in range(first, len(self.blocks)):
+            if not left: break
+            at, size, raw, m = self.blocks[k]; block_start = self.block_offsets[k]
+            skip = max(0, off - block_start)
+            f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
             d = f.read((size + 15) & ~15 if self.encrypted else size)
             if self.encrypted: d = aes_decrypt(self.key, d)[:size]
             meth = self.methods[m - 1] if m else ''
@@ -640,7 +647,7 @@ class Toc:
             if len(block) != raw: raise ValueError(f'{self.path}: block {k} decoded to {len(block)} bytes, expected {raw}')
             take = min(left, len(block) - skip)
             if take > 0: out.write(block[skip:skip + take])
-            left -= take; skip = 0
+            left -= take
         if left: raise ValueError(f'{self.path}: chunk {i} ended {left} bytes early')
         return ln
 
