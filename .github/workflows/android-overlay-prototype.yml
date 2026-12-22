@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up JDK 17
-        uses: actions/setup-java@dded0888837ed1f3175c6e96d5a9e7b6d0c8d2a1 # v5.0.0
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
