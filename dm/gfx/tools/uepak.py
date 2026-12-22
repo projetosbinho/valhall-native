@@ -893,38 +893,68 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
     json.dump(dict(archives=listing, records=[(n, i) for n, i, _, _, _ in recs]), open(os.path.join(work, 'job.json'), 'w'), indent=1)
     return listing, len(recs)
 
+def spool_oodle_job_out(path, records, spool):
+    """Validate and copy Oodle results to a disk spool, one bounded chunk at a time."""
+    refs = {}
+    with open(path, 'rb') as src:
+        head = src.read(8)
+        if len(head) != 8: raise ValueError('the job output header is truncated')
+        magic, n = struct.unpack('<II', head)
+        if magic != OUT_MAGIC or n != len(records): raise ValueError('the job output does not match the job')
+        for name, i in records:
+            h = src.read(4)
+            if len(h) != 4: raise ValueError(f'{name}: shader {i} has no decoded length in the job output')
+            size = struct.unpack('<I', h)[0]
+            if not size: raise ValueError(f'{name}: shader {i} was not decoded')
+            at = spool.tell(); left = size
+            while left:
+                b = src.read(min(left, 1 << 20))
+                if not b: raise ValueError(f'{name}: shader {i} is truncated in the job output')
+                spool.write(b); left -= len(b)
+            refs[(name, i)] = (at, size)
+        if src.read(1): raise ValueError('the job output has trailing bytes')
+    return refs
+
+def read_spooled_shader(spool, ref):
+    """Read one decoded shader from its temporary disk range."""
+    at, size = ref
+    spool.seek(at)
+    b = spool.read(size)
+    if len(b) != size: raise ValueError('the decoded shader spool is truncated')
+    return b
+
 def finish(work, out):
     """The decoded archives into out, from <work>/oodle.job.out (the host's results, in job order)"""
     meta = json.load(open(os.path.join(work, 'job.json')))
-    b = open(os.path.join(work, 'oodle.job.out'), 'rb').read() if meta['records'] else struct.pack('<II', OUT_MAGIC, 0)   # no Oodle shader: no host run
-    magic, n = struct.unpack_from('<II', b)
-    if magic != OUT_MAGIC or n != len(meta['records']): raise ValueError('the job output does not match the job')
-    o, dec = 8, {}
-    for name, i in meta['records']:
-        l = struct.unpack_from('<I', b, o)[0]; o += 4
-        if not l: raise ValueError(f'{name}: shader {i} was not decoded')
-        dec[(name, i)] = b[o:o + l]; o += l
-    os.makedirs(out, exist_ok=True)
-    for x in meta['archives']:
-        # PEANUTS begin: the job already wrote decoded LZ4 and IoStore archives in the final layout.
-        source = os.path.join(work, 'archives', x['name'])
-        tmp = os.path.join(out, x['name'] + '.partial')
-        if x.get('compression') in ('LZ4', 'IoStore, decoded'):
-            try:
-                try: os.unlink(tmp)
-                except FileNotFoundError: pass
-                os.link(source, tmp)
-            except OSError:
-                import shutil
-                shutil.copyfile(source, tmp)
-        else:
-            with open(source, 'rb') as f: src = f.read()
-            a = archive(src, x['name'])
-            raws = (dec.get((x['name'], i)) or src[a['code'] + off:a['code'] + off + size] for i, (off, size, _, _) in enumerate(a['shaders']))
-            with open(tmp, 'wb') as f: write_decoded_archive(f, src, a, raws)
-        os.replace(tmp, os.path.join(out, x['name']))
-        # PEANUTS end
-    return [x['name'] for x in meta['archives']]
+    import tempfile
+    with tempfile.TemporaryFile() as decoded:
+        dec = spool_oodle_job_out(os.path.join(work, 'oodle.job.out'), meta['records'], decoded) if meta['records'] else {}
+        os.makedirs(out, exist_ok=True)
+        for x in meta['archives']:
+            # PEANUTS begin: the job already wrote decoded LZ4 and IoStore archives in the final layout.
+            source = os.path.join(work, 'archives', x['name'])
+            tmp = os.path.join(out, x['name'] + '.partial')
+            if x.get('compression') in ('LZ4', 'IoStore, decoded'):
+                try:
+                    try: os.unlink(tmp)
+                    except FileNotFoundError: pass
+                    os.link(source, tmp)
+                except OSError:
+                    import shutil
+                    shutil.copyfile(source, tmp)
+            else:
+                import mmap
+                with open(source, 'rb') as f:
+                    size = f.seek(0, 2)
+                    with mmap.mmap(f.fileno(), size, access=mmap.ACCESS_READ) as src:
+                        a = archive(src, x['name'])
+                        raws = (read_spooled_shader(decoded, dec[(x['name'], i)]) if (x['name'], i) in dec
+                               else src[a['code'] + off:a['code'] + off + stored]
+                               for i, (off, stored, _, _) in enumerate(a['shaders']))
+                        with open(tmp, 'wb') as dest: write_decoded_archive(dest, src, a, raws)
+            os.replace(tmp, os.path.join(out, x['name']))
+            # PEANUTS end
+        return [x['name'] for x in meta['archives']]
 
 def lslg(s):
     """A decoded Switch shader (LSLG): 'LSLG', a stage tag (SV vertex, SP pixel, SC compute, ...), a header with the shader's source name, then u32 code length, the code area,
