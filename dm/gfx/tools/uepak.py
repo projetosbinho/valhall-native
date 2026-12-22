@@ -728,7 +728,7 @@ def io_library_tables(b, hw, what):
     r.need(4 * ni)
     idx = r.array('I', ni)
 
-    if r.o != len(r.b) or nm != nsh or len(gids) != len(groups):
+    if r.o != len(r.b) or len(gids) != len(groups):
         raise ValueError(f'{what} does not parse')
     for i, (first, cnt) in enumerate(maps):
         if first > ni or cnt > ni - first:
