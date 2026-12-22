@@ -447,6 +447,8 @@ class Pak:
             except bad as x: raise ValueError(f'{self.path}: {path} block {i} does not decode ({x})') from None
             if len(b) != k: raise ValueError(f'{self.path}: {path} block {i} decodes to {len(b):#x} bytes, not {k:#x}')
             out.write(b); total += len(b); left -= k
+        if left:
+            raise ValueError(f'{self.path}: {path} has {left:#x} undecoded bytes after its pak blocks')
         return total
 
     def read(self, path, decode=None):
