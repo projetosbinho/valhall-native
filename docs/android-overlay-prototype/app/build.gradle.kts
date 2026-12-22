@@ -11,8 +11,8 @@ android {
         applicationId = "org.valhall.monitor"
         minSdk = 23
         targetSdk = 32
-        versionCode = 3
-        versionName = "0.3-glass-panel"
+        versionCode = 4
+        versionName = "0.4-diagonal-resize"
     }
 
     compileOptions {
