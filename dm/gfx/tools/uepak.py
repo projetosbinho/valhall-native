@@ -591,15 +591,28 @@ class Toc:
     (5 + 5 bytes, big-endian), the perfect hash seeds and overflow list (u32 each), the blocks (5-byte offset, 3-byte stored size, 3-byte raw size, u8 method; little-endian), the method names"""
     def __init__(self, path, key=None):
         b = open(path, 'rb').read()
+        if len(b) < 144: raise ValueError(f'{path}: truncated IoStore TOC header ({len(b)} of 144 bytes)')
         if b[:16] != TOC_MAGIC: raise ValueError(f'{path}: not an IoStore TOC')
         self.path, self.key, self.version = path, key, b[16]
         hsz, n, nblk, bsz, nmeth, mlen, self.block_size, dsz, nparts = struct.unpack_from('<9I', b, 20)
+        if hsz < 144 or hsz > len(b): raise ValueError(f'{path}: invalid IoStore header size {hsz}')
         if bsz != 12: raise ValueError(f'{path}: compression block entries of {bsz} bytes')
         self.encrypted, self.parts = b[80] >> 1 & 1, nparts
         nseeds = struct.unpack_from('<I', b, 84)[0] if self.version >= 4 else 0
         self.part_size = struct.unpack_from('<Q', b, 88)[0] if self.version >= 3 and nparts > 1 else 1 << 64
         nover = struct.unpack_from('<I', b, 96)[0] if self.version >= 5 else 0
-        o = hsz; self.ids = [b[o + 12 * i:o + 12 * i + 12] for i in range(n)]; o += 12 * n
+
+        # Validate fixed-size table boundaries before slicing or building per-entry Python objects.
+        o = hsz
+        ids_end = o + 12 * n
+        ranges_end = ids_end + 10 * n + 4 * nseeds + 4 * nover
+        blocks_end = ranges_end + 12 * nblk
+        methods_end = blocks_end + mlen * nmeth
+        toc_end = methods_end + (dsz if b[80] & 8 and not b[80] & 4 else 0)
+        if ids_end > len(b) or ranges_end > len(b) or blocks_end > len(b) or methods_end > len(b) or toc_end > len(b):
+            raise ValueError(f'{path}: IoStore TOC tables exceed file size ({toc_end} required, {len(b)} available)')
+
+        self.ids = [b[o + 12 * i:o + 12 * i + 12] for i in range(n)]; o = ids_end
         self.ranges = [(int.from_bytes(b[o + 10 * i:o + 10 * i + 5], 'big'), int.from_bytes(b[o + 10 * i + 5:o + 10 * i + 10], 'big')) for i in range(n)]; o += 10 * n + 4 * nseeds + 4 * nover
         self.blocks = []
         for i in range(nblk):
@@ -608,8 +621,13 @@ class Toc:
         o += 12 * nblk
         # Keep cumulative decoded offsets: IoStore block raw sizes need not be inferred from the header block_size.
         self.block_offsets = [0]
-        for _, _, raw, _ in self.blocks: self.block_offsets.append(self.block_offsets[-1] + raw)
-        self.methods = [b[o + mlen * i:o + mlen * (i + 1)].rstrip(b'\0').decode('latin1') for i in range(nmeth)]
+        for i, (_, stored, raw, method) in enumerate(self.blocks):
+            if method > nmeth: raise ValueError(f'{path}: compression block {i} references method {method}, but TOC has {nmeth}')
+            self.block_offsets.append(self.block_offsets[-1] + raw)
+        stream_size = self.block_offsets[-1]
+        for i, (off, size) in enumerate(self.ranges):
+            if off + size > stream_size: raise ValueError(f'{path}: chunk {i} range {off:#x}..{off + size:#x} exceeds decoded block stream {stream_size:#x}')
+        self.methods = [b[o + mlen * i:o + mlen * (i + 1)].rstrip(b'\\0').decode('latin1') for i in range(nmeth)]
         o += mlen * nmeth
         # the directory index follows unless a signature comes first (flag 4); an encrypted container's (flag 2) is encrypted with the data's key (DRAGON BALL Sparking! ZERO), b'' without it
         d = b[o:o + dsz] if b[80] & 8 and not b[80] & 4 else b''
