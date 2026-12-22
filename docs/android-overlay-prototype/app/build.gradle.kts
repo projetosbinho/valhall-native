@@ -11,8 +11,8 @@ android {
         applicationId = "org.valhall.monitor"
         minSdk = 23
         targetSdk = 32
-        versionCode = 1
-        versionName = "0.1-prototype"
+        versionCode = 2
+        versionName = "0.2-diagnostic"
     }
 
     compileOptions {
