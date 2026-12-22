@@ -1,0 +1,51 @@
+name: Publish Shader Memory Monitor (manual Pages deploy)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: shader-monitor-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package dashboard from feature branch only
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm source ref is not main
+        run: |
+          echo "Publishing ref: $GITHUB_REF"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "This workflow is scoped to feature branch publication; refusing main."
+            exit 1
+          fi
+      - name: Package static site
+        run: |
+          mkdir -p _site
+          cp docs/shader-memory-monitor.html docs/shader-memory-monitor.webmanifest docs/shader-memory-monitor-sw.js docs/shader-memory-monitor-icon.svg _site/
+          touch _site/.nojekyll
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy static monitor
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
