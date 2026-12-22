@@ -618,6 +618,7 @@ class Toc:
         """Stream chunk i to a seekable output; only one decoded TOC block is held at a time."""
         if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
         if not 0 <= i < len(self.ranges): raise IndexError(f'{self.path}: chunk index {i} is outside {len(self.ranges)} chunks')
+        if self.block_size <= 0: raise ValueError(f'{self.path}: invalid IoStore block size {self.block_size}')
         off, ln = self.ranges[i]
         if off < 0 or ln < 0: raise ValueError(f'{self.path}: chunk {i} has a negative range')
         stream_size = sum(block[2] for block in self.blocks)
