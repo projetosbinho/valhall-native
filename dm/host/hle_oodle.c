@@ -11,6 +11,7 @@
 // Job file: "DMOJ", u32 count, then per record u32 compressed length, u32 raw length and the compressed bytes. Output: "DMOR", u32 count, then per record u32 decoded length
 // (0 = failed) and the decoded bytes.
 #include "hle.h"
+#include <sys/types.h>
 #include <unistd.h>
 #include <sys/mman.h>
 
