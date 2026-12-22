@@ -617,7 +617,12 @@ class Toc:
     def read_to(self, i, out, decode=None):
         """Stream chunk i to a seekable output; only one decoded TOC block is held at a time."""
         if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
-        off, ln = self.ranges[i]; first = off // self.block_size
+        if not 0 <= i < len(self.ranges): raise IndexError(f'{self.path}: chunk index {i} is outside {len(self.ranges)} chunks')
+        off, ln = self.ranges[i]
+        if off < 0 or ln < 0: raise ValueError(f'{self.path}: chunk {i} has a negative range')
+        stream_size = sum(block[2] for block in self.blocks)
+        if off + ln > stream_size: raise ValueError(f'{self.path}: chunk {i} range {off:#x}..{off + ln:#x} exceeds {stream size {stream_size:#x}')
+        first = off // self.block_size
         skip, left = off - first * self.block_size, ln
         for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
             at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
