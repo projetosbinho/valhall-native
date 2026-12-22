@@ -115,7 +115,7 @@ class IoLibraryTablesTests(unittest.TestCase):
                 self.assertEqual(parsed[1], 2)
                 self.assertEqual(len(parsed[0]), hw)
                 self.assertEqual(len(parsed[2]), hw * 2)
-                self.assertEqual(parsed[-1], [0, 1])
+                self.assertEqual(parsed[-1], (0, 1))
 
     def test_rejects_truncated_tables_and_trailing_bytes(self):
         raw = self.fixture()
