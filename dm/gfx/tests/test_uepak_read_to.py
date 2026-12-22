@@ -7,6 +7,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import uepak
+from uepak import JOB_MAGIC, write_oodle_job
 
 
 class PakReadToTests(unittest.TestCase):
@@ -31,6 +32,21 @@ class PakReadToTests(unittest.TestCase):
         self.assertEqual(pak.read_to('archive', out), len(raw))
         self.assertEqual(out.getvalue(), raw)
         self.assertEqual(pak.read('archive'), raw)
+
+    def test_oodle_job_streams_spooled_shader_payloads(self):
+        with tempfile.TemporaryFile() as spool:
+            first = b"shader-one"
+            second = b"second shader payload"
+            at1 = spool.tell(); spool.write(first)
+            at2 = spool.tell(); spool.write(second)
+            records = [("archive", 2, at1, len(first), 30),
+                       ("archive", 7, at2, len(second), 45)]
+            out = io.BytesIO()
+            write_oodle_job(out, spool, records)
+        expected = (JOB_MAGIC.to_bytes(4, "little") + (2).to_bytes(4, "little")
+                    + len(first).to_bytes(4, "little") + (30).to_bytes(4, "little") + first
+                    + len(second).to_bytes(4, "little") + (45).to_bytes(4, "little") + second)
+        self.assertEqual(out.getvalue(), expected)
 
     def test_stored_member_is_copied_in_chunks(self):
         raw = bytes(range(256)) * 12
