@@ -393,25 +393,41 @@ class Pak:
             for _ in range(nblk): s = r.take('<I'); blocks.append((cur, s)); cur += (s + 15) & ~15 if enc else s
         if meth > len(self.methods) or meth and not self.methods[meth - 1]: raise ValueError(f'{self.path}: {path} names compression method {meth}, which the footer does not')
         return dict(off=off, raw=raw, size=size, method=self.methods[meth - 1] if meth else '', encrypted=enc, block_size=bsz, blocks=blocks)
-    def read(self, path, decode=None):
-        """A file's bytes, block by block (each block holds block_size raw bytes, the last one the rest). Zlib and LZ4 blocks are decoded here (OCTOPATH TRAVELER II: Zlib); any other
-        method needs decode(block bytes, raw length) → bytes: the game's own decoder in the Mac host (shader_split.py oodle); Octopath Traveler 0's archives go through the Oodle job instead"""
+    def read_to(self, path, out, decode=None):
+        """Write a file's decoded bytes to a seekable binary stream, one pak block at a time, without joining the blocks in RAM.
+        Zlib and LZ4 are decoded here; any other method needs decode(block bytes, raw length) → bytes."""
         e = self.entry(path)
-        head = e['blocks'][0][0] if e['blocks'] else 53   # PEANUTS(upstream-candidate): serialized entry size (PAK v6: 18 bytes, not 53)
-        if not e['method']: return self.read_at(e['off'] + head, e['size'], e['encrypted'])
+        head = e['blocks'][0][0] if e['blocks'] else 53   # serialized entry size (PAK v6: 18 bytes)
+        if not e['method']:
+            # Stored archives can be copied in bounded chunks too; encrypted data is AES-ECB and is read in aligned chunks.
+            off, left = e['off'] + head, e['size']
+            while left:
+                n = min(left, 1 << 20)
+                if e['encrypted'] and n & 15: n += 16 - (n & 15)
+                b = self.read_at(off, n, e['encrypted'])[:min(left, n)]
+                if not b: raise ValueError(f'{self.path}: {path} ends before its stored size')
+                out.write(b); off += len(b); left -= len(b)
+            return e['raw']
         import zlib
-        bad = (zlib.error,)   # a block its decoder refuses
+        bad = (zlib.error,)
         if e['method'] == 'Zlib': decode = zlib_block
         elif e['method'] == 'LZ4': import lz4.block; decode = lambda b, k: lz4.block.decompress(b, uncompressed_size=lz4_raw(b, k, path)); bad = (lz4.block.LZ4BlockError,)
         elif not decode: raise ValueError(f'{path} is {e["method"]}-compressed in the pak')
-        out, left = [], e['raw']
+        left, total = e['raw'], 0
         for i, (s, n) in enumerate(e['blocks']):
             k = min(left, e['block_size'])
             try: b = decode(self.read_at(e['off'] + s, n, e['encrypted']), k)
             except bad as x: raise ValueError(f'{self.path}: {path} block {i} does not decode ({x})') from None
             if len(b) != k: raise ValueError(f'{self.path}: {path} block {i} decodes to {len(b):#x} bytes, not {k:#x}')
-            out.append(b); left -= k
-        return b''.join(out)
+            out.write(b); total += len(b); left -= k
+        return total
+
+    def read(self, path, decode=None):
+        """Compatibility API returning bytes; large archive callers should use read_to and a file-backed mapping."""
+        import io
+        out = io.BytesIO()
+        self.read_to(path, out, decode)
+        return out.getvalue()
 
 def zlib_block(b, k):
     """A Zlib block of k raw bytes: inflated no further than k (a damaged stream could inflate about 1,000 times its size), short when the stream ends early"""
@@ -832,22 +848,30 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
     for pak in unreal_paks(romfs, inline=False, mains=[main_nso]):
         p = Pak(pak, keys(pak))
         for path in sorted(x for x in p.files if x.endswith('.ushaderbytecode')):
-            b = p.read(path, decode=pak_decode); a = archive(b, f'{pak}: {path}'); name = os.path.basename(path)   # PEANUTS: pak_decode, an archive the pak compressed with the game's codec (LZ5)
-            comp = [i for i, (_, size, raw, _) in enumerate(a['shaders']) if size != raw]
-            # PEANUTS begin: the work file is private until finish succeeds. On an Oodle block, replace the partial LZ4 attempt with the original archive.
-            target = os.path.join(work, 'archives', name)
-            how = 'Oodle' if comp else ''
-            if comp:
-                try:
-                    with open(target, 'wb') as f: write_decoded_archive(f, b, a, lz4_records(b, a))
-                    comp, how = [], 'LZ4'
-                except NotLz4: pass
-            if how != 'LZ4':
-                with open(target, 'wb') as f: f.write(b)
-            # PEANUTS end
-            for i in comp:
-                off, size, raw, _ = a['shaders'][i]; recs.append((name, i, b[a['code'] + off:a['code'] + off + size], raw))
-            listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path=path, shaders=len(a['shaders']), compressed=len(comp), compression=how))
+            # Keep the potentially multi-gigabyte decoded archive in a temporary file and map it read-only.
+            # archive() reads only its tables; individual shader ranges are then consumed as needed.
+            import mmap, tempfile
+            with tempfile.TemporaryFile() as raw_file:
+                p.read_to(path, raw_file, decode=pak_decode)
+                raw_file.flush()
+                size = raw_file.seek(0, 2)
+                if not size: continue
+                with mmap.mmap(raw_file.fileno(), size, access=mmap.ACCESS_READ) as b:
+                    a = archive(b, f'{pak}: {path}'); name = os.path.basename(path)
+                    comp = [i for i, (_, stored, raw, _) in enumerate(a['shaders']) if stored != raw]
+                    target = os.path.join(work, 'archives', name)
+                    how = 'Oodle' if comp else ''
+                    if comp:
+                        try:
+                            with open(target, 'wb') as f: write_decoded_archive(f, b, a, lz4_records(b, a))
+                            comp, how = [], 'LZ4'
+                        except NotLz4: pass
+                    if how != 'LZ4':
+                        with open(target, 'wb') as f: f.write(b)
+                    for i in comp:
+                        off, stored, raw, _ = a['shaders'][i]
+                        recs.append((name, i, b[a['code'] + off:a['code'] + off + stored], raw))
+                    listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path=path, shaders=len(a['shaders']), compressed=len(comp), compression=how))
     with open(os.path.join(work, 'oodle.job'), 'wb') as f:
         f.write(struct.pack('<II', JOB_MAGIC, len(recs)))
         for _, _, c, raw in recs: f.write(struct.pack('<II', len(c), raw)); f.write(c)
