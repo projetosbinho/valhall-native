@@ -11,8 +11,8 @@ android {
         applicationId = "org.valhall.monitor"
         minSdk = 23
         targetSdk = 32
-        versionCode = 2
-        versionName = "0.2-diagnostic"
+        versionCode = 3
+        versionName = "0.3-glass-panel"
     }
 
     compileOptions {
