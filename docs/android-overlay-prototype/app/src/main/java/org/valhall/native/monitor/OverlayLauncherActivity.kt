@@ -1,4 +1,4 @@
-package org.valhall.native.monitor
+package org.valhall.monitor
 
 import android.app.Activity
 import android.content.Intent
