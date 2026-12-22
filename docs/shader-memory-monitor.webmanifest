@@ -7,5 +7,13 @@
   "display": "standalone",
   "background_color": "#101722",
   "theme_color": "#101722",
-  "lang": "pt-BR"
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./shader-memory-monitor-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
