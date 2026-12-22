@@ -39,6 +39,7 @@ jobs:
       - name: Shader code spill unit tests
         run: |
           python dm/gfx/tests/test_shader_code_spill.py
+          python dm/gfx/tests/test_shader_split_spill_parity.py
           python dm/gfx/tests/test_uepak_read_to.py
           DM_GAME=0100000000010000 python dm/gfx/tests/test_shader_scan_cache.py
       - name: Known baseline theme tests (non-blocking)
