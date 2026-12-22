@@ -6,7 +6,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false">
         <activity
-            android:name="org.valhall.native.monitor.OverlayLauncherActivity"
+            android:name="org.valhall.monitor.OverlayLauncherActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -14,7 +14,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name="org.valhall.native.monitor.ShaderMonitorOverlayService"
+            android:name="org.valhall.monitor.ShaderMonitorOverlayService"
             android:exported="false" />
     </application>
 </manifest>
