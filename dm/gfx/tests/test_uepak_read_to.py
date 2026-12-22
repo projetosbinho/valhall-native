@@ -8,7 +8,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import uepak
-from uepak import JOB_MAGIC, write_oodle_job
+from uepak import JOB_MAGIC, OUT_MAGIC, spool_oodle_job_out, read_spooled_shader, write_oodle_job
 
 
 class PakReadToTests(unittest.TestCase):
@@ -48,6 +48,25 @@ class PakReadToTests(unittest.TestCase):
                     + len(first).to_bytes(4, "little") + (30).to_bytes(4, "little") + first
                     + len(second).to_bytes(4, "little") + (45).to_bytes(4, "little") + second)
         self.assertEqual(out.getvalue(), expected)
+
+    def test_oodle_job_output_is_spooled_and_validated(self):
+        first = b"decoded shader A"
+        second = b"decoded shader B is larger"
+        output = (OUT_MAGIC.to_bytes(4, "little") + (2).to_bytes(4, "little")
+                  + len(first).to_bytes(4, "little") + first
+                  + len(second).to_bytes(4, "little") + second)
+        records = [("archive", 0), ("archive", 1)]
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "oodle.job.out"
+            path.write_bytes(output)
+            with tempfile.TemporaryFile() as spool:
+                refs = spool_oodle_job_out(str(path), records, spool)
+                self.assertEqual(read_spooled_shader(spool, refs[("archive", 0)]), first)
+                self.assertEqual(read_spooled_shader(spool, refs[("archive", 1)]), second)
+            path.write_bytes(output + b"unexpected")
+            with tempfile.TemporaryFile() as spool:
+                with self.assertRaises(ValueError):
+                    spool_oodle_job_out(str(path), records, spool)
 
     def test_stored_member_is_copied_in_chunks(self):
         raw = bytes(range(256)) * 12
