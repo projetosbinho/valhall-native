@@ -19,7 +19,7 @@ class ShaderSplitSpillParityTests(unittest.TestCase):
         archive = {'code': 0, 'shaders': [(0, len(code), len(code), 0)]}
 
         with mock.patch.object(split.uepak, 'archive', return_value=archive), \
-             mock.patch.object(split.uepak, 'lslg', return_value=(b'SV', control, code)), \
+             mock.patch.object(split.uepak, 'lslg', return_value=('SV', control, code)), \
              mock.patch.object(split, 'check', return_value=None):
             legacy = split.ue_shaders(code, 'parity-fixture')
             with tempfile.TemporaryDirectory() as directory:
