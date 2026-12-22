@@ -37,5 +37,54 @@ class ShaderSplitSpillParityTests(unittest.TestCase):
                         self.assertEqual(old[3], b''.join(spill.iter_chunks(new[3])))
 
 
+class TargetedPakIndexTests(unittest.TestCase):
+    class FakeKeys:
+        def __init__(self, mains):
+            self.found = []
+        def __call__(self, path):
+            return b"fixture-key"
+
+    class FakePak:
+        instances = []
+        def __init__(self, path, key):
+            self.path = path
+            self.mount = ""
+            self.version = 11
+            self.files = {"target.uexp": 0, "other.uasset": 1}
+            self.deleted = set()
+            self.entry_calls = []
+            type(self).instances.append(self)
+        def entry(self, name):
+            self.entry_calls.append(name)
+            return {"raw": 100 if name == "target.uexp" else 900}
+
+    def run_scan(self, names):
+        self.FakePak.instances = []
+        with mock.patch.object(split.uepak, "Keys", self.FakeKeys), \\
+             mock.patch.object(split.uepak, "inline_shaders", return_value=True), \\
+             mock.patch.object(split.uepak, "Pak", self.FakePak):
+            return split.ue_legacy_jobs(
+                [("game.pak", "game.pak")], parts=1, names=names
+            )
+
+    def test_targeted_scan_does_not_materialize_unselected_entry_metadata(self):
+        jobs, taken = self.run_scan({"game.pak": {"target.uexp"}})
+        self.assertTrue(jobs)
+        self.assertEqual(taken, {"game.pak"})
+        self.assertEqual(self.FakePak.instances[0].entry_calls, ["target.uexp"])
+
+    def test_targeted_scan_falls_back_to_full_view_when_profile_member_is_missing(self):
+        jobs, taken = self.run_scan({"game.pak": {"missing.uexp"}})
+        self.assertTrue(jobs)
+        self.assertEqual(taken, {"game.pak"})
+        self.assertEqual(len(self.FakePak.instances), 2)
+        self.assertEqual(
+            self.FakePak.instances[0].entry_calls, []
+        )
+        self.assertEqual(
+            self.FakePak.instances[1].entry_calls, ["target.uexp", "other.uasset"]
+        )
+
+
 if __name__ == '__main__':
     unittest.main()
