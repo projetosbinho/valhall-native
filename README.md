@@ -68,8 +68,8 @@ Progress is tracked against explicit acceptance gates for the shader-memory work
 | Streaming/spill implementation and integration review | 25% | Implemented; code review/validation ongoing | 20% |
 | Dedicated shader spill and I/O regression tests | 15% | Passed in latest Peanuts workflow | 15% |
 | Android host build and protected-file checks | 10% | Passed | 10% |
-| General Peanuts test suite | 15% | Running; not yet concluded | 5% |
-| Importer tests and profile/runtime checks | 10% | Pending workflow stages | 0% |
+| General Peanuts test suite | 15% | Completed with failures; shader-specific tests passed, unrelated suite failures remain to triage | 5% |
+| Importer tests and profile/runtime checks | 10% | Skipped after the general test stage failed | 0% |
 | Real IoStore/Pak fixture coverage and parser validation | 10% | Needs broader real-format validation | 0% |
 | On-device peak-RAM profiling and gameplay validation | 10% | Not yet measured | 0% |
 | Final review, documented results, and PR readiness | 5% | Pending | 0% |
@@ -77,7 +77,7 @@ Progress is tracked against explicit acceptance gates for the shader-memory work
 
 **Current tracked progress: 50%.** This value is intentionally conservative and reflects completed gates plus limited credit for work in progress. Passing host tests does not prove lower peak RAM on a physical device; that requires before/after profiling under the same workload.
 
-**Live checks:** [Peanuts workflow](https://github.com/projetoskleberson/valhall-native/actions/runs/51104539462) · [Android host build](https://github.com/projetoskleberson/valhall-native/actions/runs/51104541774) · [Pull request #1](https://github.com/projetoskleberson/valhall-native/pull/1)
+**Live checks:** [Peanuts workflow](https://github.com/projetoskleberson/valhall-native/actions/runs/51180780786) · [Android host build](https://github.com/projetoskleberson/valhall-native/actions/runs/51180780741) · [Pull request #1](https://github.com/projetoskleberson/valhall-native/pull/1)
 
 ## Support & Community / Comunidad y Apoyo
 
