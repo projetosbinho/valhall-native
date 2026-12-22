@@ -83,7 +83,7 @@ class TocReadToTests(unittest.TestCase):
     def fake_toc(self, raw, method=''):
         toc = uepak.Toc.__new__(uepak.Toc)
         toc.path = 'fixture.utoc'; toc.encrypted = False; toc.key = None
-        toc.ranges = [(0, len(raw))]; toc.block_size = 64; toc.part_size = 1 << 64
+        toc.ranges = [(0, len(raw))]; toc.block_size = max(len(raw), 1); toc.part_size = 1 << 64
         if method == 'Zlib':
             packed = zlib.compress(raw)
             toc.blocks = [(0, len(packed), len(raw), 1)]
