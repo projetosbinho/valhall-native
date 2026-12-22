@@ -699,17 +699,57 @@ def io_library_name(toc, i, names):
 IO_LIBRARY_HASH_WIDTHS = (20, 8)
 
 def io_library_tables(b, hw, what):
-    """An IoStore shader library chunk's tables with hw-byte hashes -> (map hashes, shader count, shader hashes, group chunk IDs, map entries, entry count, entries, group entries,
-    indices); ValueError unless they end exactly at the chunk's end and agree with each other"""
+    """Parse and validate an IoStore shader library's tables; malformed counts and references raise ValueError"""
+    if hw not in IO_LIBRARY_HASH_WIDTHS: raise ValueError(f'{what}: unsupported hash width {hw}')
     r = R(b, what=what)
     if r.take('<I') != 1: raise ValueError(f'{what} is not version 1')
-    maph = r.raw(hw * r.take('<I')); nsh = r.take('<I'); shh = r.raw(hw * nsh)
-    gids = [r.raw(12) for _ in range(r.take('<I'))]
-    maps = [r.take('<II') for _ in range(r.take('<I'))]
-    n = r.take('<I'); ents = r.array('Q', n)
-    groups = [r.take('<IIII') for _ in range(r.take('<I'))]
-    idx = r.array('I', r.take('<I'))
-    if r.o != len(r.b) or n != nsh or len(gids) != len(groups): raise ValueError(f'{what} does not parse')
+
+    def count(width, label):
+        n = r.take('<I')
+        # Check the complete byte range before allocating lists or unpack tuples.
+        r.need(n * width)
+        return n
+
+    nm = count(hw, 'map hashes')
+    maph = r.raw(hw * nm)
+    nsh = r.take('<I')
+    r.need(hw * nsh)
+    shh = r.raw(hw * nsh)
+    ng = count(12, 'group IDs')
+    gids = [r.raw(12) for _ in range(ng)]
+    nmaps = count(8, 'map entries')
+    maps = [r.take('<II') for _ in range(nmaps)]
+    n = r.take('<I')
+    r.need(8 * n)
+    ents = r.array('Q', n)
+    ngroups = count(16, 'group entries')
+    groups = [r.take('<IIII') for _ in range(ngroups)]
+    ni = r.take('<I')
+    r.need(4 * ni)
+    idx = r.array('I', ni)
+
+    if r.o != len(r.b) or nm != nsh or len(gids) != len(groups):
+        raise ValueError(f'{what} does not parse')
+    for i, (first, cnt) in enumerate(maps):
+        if first > ni or cnt > ni - first:
+            raise ValueError(f'{what}: shader map {i} index range {first}+{cnt} exceeds {ni} indices')
+    for i, shader in enumerate(idx):
+        if shader >= n:
+            raise ValueError(f'{what}: index {i} names shader {shader} of {n}')
+    seen = set()
+    for g, (first, cnt, raw, stored) in enumerate(groups):
+        if first > ni or cnt > ni - first:
+            raise ValueError(f'{what}: shader group {g} index range {first}+{cnt} exceeds {ni} indices')
+        if raw < 0 or stored < 0:
+            raise ValueError(f'{what}: shader group {g} has a negative size')
+        for shader in idx[first:first + cnt]:
+            if shader in seen:
+                raise ValueError(f'{what}: shader {shader} is listed in more than one group')
+            seen.add(shader)
+            if (ents[shader] >> 4) & 0x3FFFFFFF != g:
+                raise ValueError(f'{what}: shader {shader} is listed in group {g} but its entry names another')
+    if len(seen) != n:
+        raise ValueError(f'{what}: {n - len(seen)} shaders are not assigned to a group')
     return maph, nsh, shh, gids, maps, n, ents, groups, idx
 
 def write_io_archive(dest, toc, i, decode, chunk=None):
