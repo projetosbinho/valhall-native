@@ -820,12 +820,26 @@ def unreal_paks(romfs, inline=None, mains=()):
         if inline is None or inl == inline: out.append(p)
     return out
 
+def write_oodle_job(out, spool, recs):
+    """Write the Oodle job from disk-spooled shader payloads, keeping only metadata in RAM."""
+    out.write(struct.pack('<II', JOB_MAGIC, len(recs)))
+    for _, _, at, size, raw in recs:
+        out.write(struct.pack('<II', size, raw))
+        spool.seek(at)
+        left = size
+        while left:
+            b = spool.read(min(left, 1 << 20))
+            if not b: raise ValueError('the temporary Oodle shader spool ended early')
+            out.write(b); left -= len(b)
+
 def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_decode (version 9 archives the pak compressed with LZ5)
     """The shader code archives of every pak under the RomFS into <work>/archives, and one Oodle job (<work>/oodle.job) of every compressed shader in them; <work>/job.json lists them.
     The shader libraries of IoStore containers (Unreal Engine 5.6, FINAL FANTASY RESONANCE: no archive in the pak) go there already decoded: their container blocks and shader groups are
     Oodle-compressed, two layers, so they need decode (OodleHost: the game's decoder over a pipe) rather than the job"""
     os.makedirs(os.path.join(work, 'archives'), exist_ok=True)
     keys = Keys([main_nso]); listing, recs = [], []
+    import tempfile
+    spool = tempfile.TemporaryFile()
     tocs = io_tocs(romfs)
     libs = [t for t in tocs if t.of_type(IO_SHADER_LIBRARY)]
     if libs and not decode: raise ValueError(f'{libs[0].path}: IoStore shader libraries need the game\'s decoder (decode)')
@@ -870,12 +884,13 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
                         with open(target, 'wb') as f: f.write(b)
                     for i in comp:
                         off, stored, raw, _ = a['shaders'][i]
-                        recs.append((name, i, b[a['code'] + off:a['code'] + off + stored], raw))
+                        shader = b[a['code'] + off:a['code'] + off + stored]
+                        at = spool.tell(); spool.write(shader)
+                        recs.append((name, i, at, len(shader), raw))
                     listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path=path, shaders=len(a['shaders']), compressed=len(comp), compression=how))
-    with open(os.path.join(work, 'oodle.job'), 'wb') as f:
-        f.write(struct.pack('<II', JOB_MAGIC, len(recs)))
-        for _, _, c, raw in recs: f.write(struct.pack('<II', len(c), raw)); f.write(c)
-    json.dump(dict(archives=listing, records=[(n, i) for n, i, _, _ in recs]), open(os.path.join(work, 'job.json'), 'w'), indent=1)
+    with open(os.path.join(work, 'oodle.job'), 'wb') as f: write_oodle_job(f, spool, recs)
+    spool.close()
+    json.dump(dict(archives=listing, records=[(n, i) for n, i, _, _, _ in recs]), open(os.path.join(work, 'job.json'), 'w'), indent=1)
     return listing, len(recs)
 
 def finish(work, out):
