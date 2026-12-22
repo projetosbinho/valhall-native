@@ -59,6 +59,7 @@ def main():
         "python_bytes_after_index": index_current,
         "python_bytes_added_by_index": max(0, index_current - key_current),
         "python_peak_bytes_during_index": index_peak,
+        "python_peak_bytes_added_during_index": max(0, index_peak - key_current),
         "process_peak_rss_before_index_bytes": before_rss,
         "process_peak_rss_after_index_bytes": peak_rss_bytes(),
         "note": "Python allocations are tracemalloc measurements; RSS is process high-water mark, not index-only memory.",
