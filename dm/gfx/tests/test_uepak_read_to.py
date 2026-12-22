@@ -79,5 +79,37 @@ class PakReadToTests(unittest.TestCase):
         self.assertEqual(pak.read('stored'), raw)
 
 
+class TocReadToTests(unittest.TestCase):
+    def fake_toc(self, raw, method=''):
+        toc = uepak.Toc.__new__(uepak.Toc)
+        toc.path = 'fixture.utoc'; toc.encrypted = False; toc.key = None
+        toc.ranges = [(0, len(raw))]; toc.block_size = 64; toc.part_size = 1 << 64
+        if method == 'Zlib':
+            packed = zlib.compress(raw)
+            toc.blocks = [(0, len(packed), len(raw), 1)]
+            toc.methods = ['Zlib']
+            toc.ucas = lambda part: io.BytesIO(packed)
+        else:
+            toc.blocks = [(0, len(raw), len(raw), 0)]
+            toc.methods = []
+            toc.ucas = lambda part: io.BytesIO(raw)
+        return toc
+
+    def test_toc_read_to_streams_stored_chunk_and_read_wraps(self):
+        raw = bytes(range(256)) * 3
+        toc = self.fake_toc(raw)
+        out = io.BytesIO()
+        self.assertEqual(toc.read_to(0, out), len(raw))
+        self.assertEqual(out.getvalue(), raw)
+        self.assertEqual(toc.read(0), raw)
+
+    def test_toc_read_to_decodes_compressed_chunk(self):
+        raw = b'IoStore-block-' * 30
+        toc = self.fake_toc(raw, 'Zlib')
+        out = io.BytesIO()
+        self.assertEqual(toc.read_to(0, out), len(raw))
+        self.assertEqual(out.getvalue(), raw)
+
+
 if __name__ == '__main__':
     unittest.main()
