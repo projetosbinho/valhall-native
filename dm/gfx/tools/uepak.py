@@ -614,25 +614,36 @@ class Toc:
     def ucas(self, part):
         if part not in self.files: self.files[part] = open(self.path[:-5] + ('.ucas' if not part else f'_s{part}.ucas'), 'rb')
         return self.files[part]
-    def read(self, i, decode=None):
-        """Chunk i's bytes; Oodle blocks need decode(block bytes, raw length) → bytes (the game's own decoder, OodleHost)"""
-        # TOC metadata is unencrypted. Check the selected chunk here: a patch can replace an encrypted library or refer to an encrypted group-only container.
+    def read_to(self, i, out, decode=None):
+        """Stream chunk i to a seekable output; only one decoded TOC block is held at a time."""
         if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
-        off, ln = self.ranges[i]; first = off // self.block_size; out = []
+        off, ln = self.ranges[i]; first = off // self.block_size
+        skip, left = off - first * self.block_size, ln
         for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
             at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
             d = f.read((size + 15) & ~15 if self.encrypted else size)
             if self.encrypted: d = aes_decrypt(self.key, d)[:size]
             meth = self.methods[m - 1] if m else ''
-            if not meth: out.append(d[:raw])
+            if not meth: block = d[:raw]
             elif meth == 'Oodle':
                 if not decode: raise ValueError(f'{self.path}: chunk {i} is Oodle-compressed and no decoder was given')
-                out.append(decode(d, raw))
-            elif meth == 'Zlib': import zlib; out.append(zlib.decompress(d))
-            elif meth == 'LZ4': import lz4.block; out.append(lz4.block.decompress(d, uncompressed_size=raw))
+                block = decode(d, raw)
+            elif meth == 'Zlib': import zlib; block = zlib.decompress(d)
+            elif meth == 'LZ4': import lz4.block; block = lz4.block.decompress(d, uncompressed_size=raw)
             else: raise ValueError(f'{self.path}: compression method {meth} is not read')
-        s = off - first * self.block_size
-        return b''.join(out)[s:s + ln]
+            if len(block) != raw: raise ValueError(f'{self.path}: block {k} decoded to {len(block)} bytes, expected {raw}')
+            take = min(left, len(block) - skip)
+            if take > 0: out.write(block[skip:skip + take])
+            left -= take; skip = 0
+        if left: raise ValueError(f'{self.path}: chunk {i} ended {left} bytes early')
+        return ln
+
+    def read(self, i, decode=None):
+        """Chunk i's bytes; compatibility wrapper around the streaming reader."""
+        import io
+        out = io.BytesIO()
+        self.read_to(i, out, decode)
+        return out.getvalue()
 
 def io_library_name(toc, i, names):
     """A shader library chunk's archive name: Unreal makes its chunk ID from CityHash64 of "<library>-<format>" lowercased, in UTF-16 (FINAL FANTASY RESONANCE: global-sf_glsl_switch-sp_glsl_switch
