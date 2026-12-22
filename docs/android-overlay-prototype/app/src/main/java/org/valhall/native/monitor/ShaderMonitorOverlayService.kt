@@ -130,10 +130,45 @@ class ShaderMonitorOverlayService : Service() {
         opacityRow.addView(opacityValue)
         root.addView(opacityRow)
 
+        val sizeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        val sizeBar = SeekBar(this).apply {
+            max = 100
+            progress = 50
+            thumb?.mutate()?.setTint(Color.WHITE)
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF8D9CFF.toInt())
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            contentDescription = "Ajustar tamanho da janela"
+        }
+        val sizeValue = TextView(this).apply {
+            text = "100%"
+            textSize = 11f
+            setTextColor(0xFFE8E9FF.toInt())
+            setPadding(dp(7), 0, 0, 0)
+        }
+        sizeRow.addView(sizeBar, LinearLayout.LayoutParams(0, dp(36), 1f))
+        sizeRow.addView(sizeValue)
+        root.addView(sizeRow)
+
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(0, dp(5), 0, 0)
+        }
+        val resizeHandle = TextView(this).apply {
+            text = "⤢"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = circularGlow()
+            elevation = dp(7).toFloat()
+            contentDescription = "Redimensionar janela arrastando na diagonal"
+            isClickable = true
+            isFocusable = true
         }
         val opacityButton = TextView(this).apply {
             text = "✦"
@@ -146,8 +181,40 @@ class ShaderMonitorOverlayService : Service() {
             isClickable = true
             isFocusable = true
         }
+        footer.addView(resizeHandle, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+            marginEnd = dp(9)
+        })
         footer.addView(opacityButton, LinearLayout.LayoutParams(dp(36), dp(36)))
         root.addView(footer)
+
+        resizeHandle.setOnTouchListener(object : View.OnTouchListener {
+            private var startScale = 1f
+            private var startX = 0f
+            private var startY = 0f
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startScale = root.scaleX
+                        startX = event.rawX
+                        startY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - startX
+                        val dy = event.rawY - startY
+                        val change = (dx + dy) / (2f * dp(260))
+                        val scale = (startScale + change).coerceIn(0.70f, 1.45f)
+                        root.scaleX = scale
+                        root.scaleY = scale
+                        if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                }
+                return false
+            }
+        })
 
         opacityButton.setOnClickListener {
             val show = opacityRow.visibility != View.VISIBLE
@@ -155,6 +222,19 @@ class ShaderMonitorOverlayService : Service() {
             opacityButton.contentDescription =
                 if (show) "Ocultar controle de transparência" else "Mostrar controle de transparência"
         }
+
+        sizeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val clamped = progress.coerceIn(0, 100)
+                val scale = 0.70f + (clamped / 100f) * 0.75f
+                root.scaleX = scale
+                root.scaleY = scale
+                sizeValue.text = "\${(scale * 100).toInt()}%"
+                if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
 
         opacityBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
