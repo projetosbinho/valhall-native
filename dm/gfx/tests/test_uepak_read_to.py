@@ -36,7 +36,7 @@ class PakReadToTests(unittest.TestCase):
         self.assertEqual(pak.read('archive'), raw)
 
     def test_compressed_pak_rejects_missing_blocks_for_raw_size(self):
-        raw_block = b\"abcd\"
+        raw_block = b"abcd"
         packed = zlib.compress(raw_block)
         entry = dict(off=0, raw=8, size=len(packed), method='Zlib', encrypted=0,
                      block_size=4, blocks=[(0, len(packed))])
@@ -45,8 +45,8 @@ class PakReadToTests(unittest.TestCase):
             pak.read_to('truncated-block-list', io.BytesIO())
 
     def test_compressed_pak_rejects_extra_blocks_after_raw_size(self):
-        first = zlib.compress(b\"abcd\")
-        extra = zlib.compress(b\"x\")
+        first = zlib.compress(b"abcd")
+        extra = zlib.compress(b"x")
         packed = first + extra
         entry = dict(off=0, raw=4, size=len(packed), method='Zlib', encrypted=0,
                      block_size=4, blocks=[(0, len(first)), (len(first), len(extra))])
