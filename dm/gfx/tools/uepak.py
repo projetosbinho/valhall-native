@@ -714,19 +714,31 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
     dest.write(out)
     code_base = dest.tell()
     pos = code_base
+    import mmap, tempfile
     for g, owner, raw, stored, spans in resolved:
-        d = owner[0].read(owner[1], decode)
-        if len(d) != stored: raise ValueError(f'{toc.path}: shader group {g} is {len(d)} bytes, its entry says {stored}')
-        if stored < raw: d = decode(d, raw)
-        if len(d) < raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
-        for at, nxt, s in spans:
-            target = code_base + offsets[s]
-            if pos != target:
-                dest.seek(target)
-                pos = target
-            chunk_bytes = d[at:nxt]
-            dest.write(chunk_bytes)
-            pos += len(chunk_bytes)
+        # TOC block decoding can itself be large: stream the stored group to disk first.
+        # Oodle's group decoder still accepts a complete byte string, so only that
+        # second compression layer necessarily needs the group in RAM.
+        with tempfile.TemporaryFile() as group_file:
+            owner[0].read_to(owner[1], group_file, decode)
+            size = group_file.tell()
+            if size != stored: raise ValueError(f'{toc.path}: shader group {g} is {size} bytes, its entry says {stored}')
+            group_file.flush()
+            if stored < raw:
+                group_file.seek(0)
+                d = decode(group_file.read(), raw)
+                if len(d) != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
+                for at, nxt, s in spans:
+                    target = code_base + offsets[s]
+                    if pos != target: dest.seek(target); pos = target
+                    dest.write(d[at:nxt]); pos += nxt - at
+            else:
+                with mmap.mmap(group_file.fileno(), stored, access=mmap.ACCESS_READ) as d:
+                    if len(d) < raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
+                    for at, nxt, s in spans:
+                        target = code_base + offsets[s]
+                        if pos != target: dest.seek(target); pos = target
+                        dest.write(d[at:nxt]); pos += nxt - at
     return n
 # PEANUTS end
 
