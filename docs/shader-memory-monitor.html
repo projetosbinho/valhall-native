@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101722">
+<meta name="description" content="Painel público de acompanhamento do progresso e CI do Valhall Native Shader Memory Spill.">
+<link rel="manifest" href="./shader-memory-monitor.webmanifest">
 <title>Valhall Native · Shader Memory Monitor</title>
 <style>
 :root{color-scheme:dark;--bg:#101722;--panel:#182331;--line:#2a3b4e;--text:#e7eff8;--muted:#9fb0c2;--green:#55d6a1;--yellow:#ffd166;--red:#ff7272;--blue:#7ab8ff}
@@ -19,27 +21,22 @@ a.link{color:var(--blue)}.gates{display:grid;grid-template-columns:1fr 1fr;gap:8
 </head>
 <body>
 <header><div><h1>⚡ Valhall Native</h1><small>Shader Memory · CI monitor</small></div><span class="pill" id="connection">iniciando…</span></header>
-<section class="panel">
-<div class="progressrow"><div><strong>Progresso técnico estimado</strong><br><small>Checklist ponderado no README · não é redução de RAM medida</small></div><div class="percent">50%</div></div>
-<div class="track"><div class="fill"></div></div>
-<small>Próximos marcos: testes de parser/fixtures reais, perfil de RAM no aparelho e revisão final.</small>
-</section>
-<section class="panel"><strong>GitHub Actions · branch fix/shader-memory-spill</strong><p class="muted" id="summary">Buscando execuções recentes…</p><div class="runs" id="runs"></div>
-<div class="foot"><small id="updated">Ainda sem atualização</small><button id="refresh">Atualizar agora</button></div></section>
-<section class="panel"><strong>Marcos de aceitação</strong><div class="gates" style="margin-top:10px">
-<div class="gate"><strong class="success">Implementação + spill tests</strong>Implementado; revisão continua</div>
-<div class="gate"><strong class="success">Testes regressivos</strong>Dedicated spill/I-O checks</div>
-<div class="gate"><strong class="success">Build Android + proteção</strong>Últimos checks reportados como verdes</div>
-<div class="gate"><strong class="pending">Suite geral / importer</strong>Verificar conclusão e logs atuais</div>
-<div class="gate"><strong class="pending">Fixtures Pak/IoStore reais</strong>Validação ampliada pendente</div>
-<div class="gate"><strong class="pending">RAM real no Android</strong>Comparativo antes/depois pendente</div>
+<section class="panel"><div class="progressrow"><strong>Progresso técnico estimado</strong><span class="percent">50%</span></div><div class="track"><div class="fill"></div></div><small>Estimativa ponderada de etapas; não é medição de RAM no aparelho.</small></section>
+<section class="panel"><strong>Workflows recentes</strong><div class="runs" id="runs" aria-live="polite"><div class="run"><span>Carregando status…</span><span class="state pending">aguarde</span></div></div><div class="foot"><button id="refresh" type="button">Atualizar agora</button><small id="updated">Ainda não consultado</small></div></section>
+<section class="panel"><strong>Etapas de validação</strong><div class="gates">
+<div class="gate"><strong>Streaming e spill</strong>Implementação e revisão</div>
+<div class="gate"><strong>Testes dedicados</strong>Regressão de spill/I/O</div>
+<div class="gate"><strong>Build Android</strong>Host arm64 genérico</div>
+<div class="gate"><strong>Validação real</strong>Fixtures Pak/IoStore e aparelho</div>
 </div></section>
-<div class="foot"><a class="link" href="https://github.com/projetoskleberson/valhall-native/actions">Todos os workflows ↗</a><a class="link" href="https://github.com/projetoskleberson/valhall-native/pull/1">PR #1 ↗</a><small>Atualização automática a cada 5 min</small></div>
+<section class="panel"><strong>Links do projeto</strong><p><a class="link" href="https://github.com/projetoskleberson/valhall-native/actions" target="_blank" rel="noopener noreferrer">GitHub Actions</a> · <a class="link" href="https://github.com/projetoskleberson/valhall-native/pull/1" target="_blank" rel="noopener noreferrer">PR de shader memory</a></p><small>Este painel é somente leitura; não altera código nem CI.</small></section>
 <script>
-const API='https://api.github.com/repos/projetoskleberson/valhall-native/actions/runs?branch=fix%2Fshader-memory-spill&per_page=12';
+const endpoint='https://api.github.com/repos/projetoskleberson/valhall-native/actions/runs?branch=fix%2Fshader-memory-spill&per_page=8';
 const el=id=>document.getElementById(id);
-function status(run){if(run.status==='completed'){if(run.conclusion==='success')return ['Sucesso','success'];if(run.conclusion==='failure'||run.conclusion==='cancelled'||run.conclusion==='timed_out')return [run.conclusion==='failure'?'Falhou':run.conclusion,'failure'];if(run.conclusion==='skipped')return ['Ignorado','neutral'];return [run.conclusion||'Concluído','neutral'];}if(run.status==='in_progress'||run.status==='queued'||run.status==='waiting'||run.status==='pending'||run.status==='requested')return [run.status==='in_progress'?'Executando':'Na fila','pending'];return [run.status||'Desconhecido','neutral'];}
-async function refresh(){el('connection').textContent='consultando…';el('summary').textContent='Consultando API pública do GitHub…';try{const res=await fetch(API,{headers:{'Accept':'application/vnd.github+json'}});if(!res.ok)throw new Error(res.status===403?'Limite de consultas da API; aguarde e tente novamente.':'GitHub API HTTP '+res.status);const data=await res.json();const runs=data.workflow_runs||[];el('runs').innerHTML='';if(!runs.length){el('summary').textContent='Nenhuma execução encontrada para essa branch.';}else{el('summary').textContent=runs.length+' execuções recentes · atualização de status em tempo real';for(const run of runs){const [label,cls]=status(run);const row=document.createElement('div');row.className='run';const a=document.createElement('a');a.href=run.html_url;a.target='_blank';a.rel='noopener';a.textContent=run.name+' #'+run.run_number;const s=document.createElement('span');s.className='state '+cls;s.textContent=label;row.append(a,s);el('runs').append(row);}}el('connection').textContent='online';el('updated').textContent='Atualizado: '+new Date().toLocaleString('pt-BR');}catch(e){el('connection').textContent='sem conexão';el('summary').textContent=e.message+' Os links diretos continuam disponíveis.';el('updated').textContent='Falha: '+new Date().toLocaleTimeString('pt-BR');}}
+function state(run){if(run.status==='in_progress'||run.status==='queued'||run.status==='waiting')return ['em execução','pending'];if(run.conclusion==='success')return ['sucesso','success'];if(run.conclusion==='failure')return ['falhou','failure'];if(run.conclusion==='cancelled')return ['cancelado','neutral'];return [run.status||'desconhecido','neutral'];}
+async function refresh(){el('connection').textContent='consultando GitHub…';try{const r=await fetch(endpoint,{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();el('runs').replaceChildren();for(const run of data.workflow_runs){const row=document.createElement('div');row.className='run';const a=document.createElement('a');a.href=run.html_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=run.name;const s=document.createElement('span');const [label,cls]=state(run);s.className='state '+cls;s.textContent=label;row.append(a,s);el('runs').append(row);}if(!data.workflow_runs.length)el('runs').textContent='Nenhuma execução recente encontrada para esta branch.';el('connection').textContent='online';el('updated').textContent='Atualizado: '+new Date().toLocaleTimeString('pt-BR');}catch(e){el('connection').textContent='sem conexão';el('runs').textContent='Não foi possível consultar a API pública do GitHub. Abra Actions pelo link acima ou tente novamente.';el('updated').textContent='Erro: '+e.message;}}
 el('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,300000);
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./shader-memory-monitor-sw.js').catch(()=>{});
 </script>
-</body></html>
+</body>
+</html>
