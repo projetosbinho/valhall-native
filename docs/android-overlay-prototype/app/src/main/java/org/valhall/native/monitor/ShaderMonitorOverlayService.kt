@@ -53,18 +53,6 @@ class ShaderMonitorOverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val decrease = TextView(this).apply {
-            text = "−"
-            textSize = 22f
-            setTextColor(0xFFE7EFF8.toInt())
-            setPadding(8, 4, 12, 4)
-        }
-        val increase = TextView(this).apply {
-            text = "+"
-            textSize = 22f
-            setTextColor(0xFFE7EFF8.toInt())
-            setPadding(12, 4, 8, 4)
-        }
         val opacityValue = TextView(this).apply {
             text = "100%"
             textSize = 12f
@@ -89,11 +77,7 @@ class ShaderMonitorOverlayService : Service() {
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
-        decrease.setOnClickListener { opacityBar.progress = (opacityBar.progress - 10).coerceAtLeast(0) }
-        increase.setOnClickListener { opacityBar.progress = (opacityBar.progress + 10).coerceAtMost(100) }
-        opacityRow.addView(decrease)
         opacityRow.addView(opacityBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        opacityRow.addView(increase)
         opacityRow.addView(opacityValue)
         root.addView(opacityRow)
 
