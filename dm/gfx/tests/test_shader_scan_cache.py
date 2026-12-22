@@ -2,10 +2,14 @@
 from pathlib import Path
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
 
+# shader_split loads the selected game profile at import time; make this test's
+# fixture profile explicit so it also runs when invoked without a shell prefix.
+os.environ.setdefault('DM_GAME', '0100000000010000')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import shader_split as split
 
