@@ -142,6 +142,22 @@ class OodleHost:
             raise ValueError(f'the game\'s Oodle in the Mac host failed on a {len(comp)} → {n} byte stream; ---- host output ----\n' + self.err.read().decode(errors='replace')[-3000:])
         self.n += 1
         return self.p.stdout.read(n)
+    def decode_to(self, comp, n, out, block=1 << 20):
+        """Decode to a seekable output without materializing the full decoded group in Python memory.
+        The host's Oodle decoder still needs its own complete destination buffer."""
+        try:
+            self.p.stdin.write(struct.pack('<QQ', len(comp), n)); self.p.stdin.write(comp); self.p.stdin.flush()
+            got = struct.unpack('<Q', self.p.stdout.read(8))[0]
+        except (BrokenPipeError, struct.error): got = None
+        if got != n:
+            self.err.seek(0)
+            raise ValueError(f'the game\'s Oodle in the Mac host failed on a {len(comp)} → {n} byte stream; ---- host output ----\n' + self.err.read().decode(errors='replace')[-3000:])
+        left = n
+        while left:
+            part = self.p.stdout.read(min(block, left))
+            if not part: raise ValueError('the game\'s Oodle host returned a short decoded stream')
+            out.write(part); left -= len(part)
+        self.n += 1
     def close(self):
         if self.p.poll() is None:
             self.p.stdin.close()
@@ -741,12 +757,23 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
                 # Map the compressed group rather than copying it into a large Python bytes object.
                 # OodleHost accepts any buffer-protocol object and writes it to the decoder pipe.
                 with mmap.mmap(group_file.fileno(), stored, access=mmap.ACCESS_READ) as packed:
-                    d = decode(packed, raw)
-                if len(d) != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
-                for at, nxt, s in spans:
-                    target = code_base + offsets[s]
-                    if pos != target: dest.seek(target); pos = target
-                    dest.write(d[at:nxt]); pos += nxt - at
+                    if hasattr(decode, 'decode_to'):
+                        with tempfile.TemporaryFile() as decoded_file:
+                            decode.decode_to(packed, raw, decoded_file)
+                            if decoded_file.tell() != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {decoded_file.tell()} bytes, its entry says {raw}')
+                            decoded_file.flush()
+                            with mmap.mmap(decoded_file.fileno(), raw, access=mmap.ACCESS_READ) as d:
+                                for at, nxt, s in spans:
+                                    target = code_base + offsets[s]
+                                    if pos != target: dest.seek(target); pos = target
+                                    dest.write(d[at:nxt]); pos += nxt - at
+                    else:
+                        d = decode(packed, raw)
+                        if len(d) != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
+                        for at, nxt, s in spans:
+                            target = code_base + offsets[s]
+                            if pos != target: dest.seek(target); pos = target
+                            dest.write(d[at:nxt]); pos += nxt - at
             else:
                 with mmap.mmap(group_file.fileno(), stored, access=mmap.ACCESS_READ) as d:
                     if len(d) < raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
