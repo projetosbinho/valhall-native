@@ -9,6 +9,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from shader_code_spill import CodeRef, CodeSpill, write_package_record
 
 
+class PartialWriter:
+    def __init__(self, max_write=2, stall_after=None):
+        self.data = bytearray()
+        self.max_write = max_write
+        self.stall_after = stall_after
+
+    def write(self, value):
+        if self.stall_after is not None and len(self.data) >= self.stall_after:
+            return 0
+        count = min(len(value), self.max_write)
+        if self.stall_after is not None:
+            count = min(count, self.stall_after - len(self.data))
+        self.data.extend(value[:count])
+        return count
+
+
+class PartialFile:
+    def __init__(self, file, stall_after=None):
+        self.file = file
+        self.stall_after = stall_after
+        self.written = 0
+
+    def __getattr__(self, name):
+        return getattr(self.file, name)
+
+    def write(self, value):
+        if self.stall_after is not None and self.written >= self.stall_after:
+            return 0
+        count = min(len(value), 2)
+        if self.stall_after is not None:
+            count = min(count, self.stall_after - self.written)
+        result = self.file.write(value[:count])
+        self.written += result
+        return result
+
+
 class CodeSpillTests(unittest.TestCase):
     def test_round_trip_and_independent_ranges(self):
         with CodeSpill(chunk_size=3) as spill:
@@ -48,6 +84,53 @@ class CodeSpillTests(unittest.TestCase):
         expected.extend(code)
         expected.extend(control)
         self.assertEqual(output.getvalue(), bytes(expected))
+
+
+    def test_put_handles_partial_internal_writes(self):
+        with CodeSpill() as spill:
+            spill._file = PartialFile(spill._file)
+            ref = spill.put(b"partial writes are completed")
+            self.assertEqual(ref, CodeRef(0, len(b"partial writes are completed")))
+            self.assertEqual(spill.read(ref), b"partial writes are completed")
+
+    def test_put_rolls_back_a_failed_partial_append(self):
+        with CodeSpill() as spill:
+            spill._file = PartialFile(spill._file, stall_after=2)
+            with self.assertRaisesRegex(OSError, "no valid progress"):
+                spill.put(b"incomplete")
+            self.assertEqual(spill._file.seek(0, 2), 0)
+            spill._file.stall_after = None
+            spill._file.written = 0
+            ref = spill.put(b"next")
+            self.assertEqual(ref, CodeRef(0, 4))
+            self.assertEqual(spill.read(ref), b"next")
+
+    def test_copy_to_handles_partial_destination_writes(self):
+        with CodeSpill(chunk_size=5) as spill:
+            ref = spill.put(b"shader bytes copied in pieces")
+            output = PartialWriter(max_write=2)
+            spill.copy_to(ref, output)
+            self.assertEqual(bytes(output.data), b"shader bytes copied in pieces")
+
+    def test_copy_to_rejects_destination_without_progress(self):
+        with CodeSpill() as spill:
+            ref = spill.put(b"shader bytes")
+            with self.assertRaisesRegex(OSError, "no valid progress"):
+                spill.copy_to(ref, PartialWriter(max_write=2, stall_after=3))
+
+    def test_package_record_handles_partial_writes(self):
+        control = b"control-section"
+        code = b"shader-code-payload"
+        with CodeSpill(chunk_size=4) as spill:
+            ref = spill.put(code)
+            output = PartialWriter(max_write=3)
+            write_package_record(spill, ref, control, output)
+        expected = bytearray(b"BTCDBTCD" + bytes(0x30))
+        import struct
+        struct.pack_into("<2I", expected, 0x28, len(control), len(code))
+        expected.extend(code)
+        expected.extend(control)
+        self.assertEqual(bytes(output.data), bytes(expected))
 
     def test_empty_payload(self):
         with CodeSpill() as spill:
