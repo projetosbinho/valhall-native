@@ -2,6 +2,7 @@
 from pathlib import Path
 import io
 import sys
+import tempfile
 import unittest
 import zlib
 
