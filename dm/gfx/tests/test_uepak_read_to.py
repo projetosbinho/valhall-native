@@ -160,6 +160,60 @@ class IoLibraryTablesTests(unittest.TestCase):
             uepak.io_library_tables(self.fixture(), 12, 'unknown hashes')
 
 
+class TocConstructorValidationTests(unittest.TestCase):
+    def fixture(self, *, header_size=144, chunk_range=(0, 4), method=0,
+                block_raw=4, block_stored=4, include_block=True):
+        b = bytearray(144)
+        b[:16] = uepak.TOC_MAGIC
+        b[16] = 3
+        struct.pack_into('<9I', b, 20, header_size, 1, int(include_block), 12,
+                        1 if method else 0, 8, 65536, 0, 1)
+        b[80] = 0
+        if header_size > 144: b.extend(bytes(header_size - 144))
+        b.extend(b'c' * 12)
+        b.extend(chunk_range[0].to_bytes(5, 'big') + chunk_range[1].to_bytes(5, 'big'))
+        if include_block:
+            b.extend((0).to_bytes(5, 'little'))
+            b.extend(block_stored.to_bytes(3, 'little'))
+            b.extend(block_raw.to_bytes(3, 'little'))
+            b.extend(bytes([method]))
+        if method: b.extend(b'Oodle\\0\\0\\0')
+        return bytes(b)
+
+    def parse(self, raw):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'fixture.utoc'
+            path.write_bytes(raw)
+            return uepak.Toc(str(path))
+
+    def test_rejects_short_header_before_unpack(self):
+        with self.assertRaisesRegex(ValueError, 'truncated IoStore TOC header'):
+            self.parse(uepak.TOC_MAGIC + b'\\x03' * 20)
+
+    def test_rejects_header_size_below_fixed_header(self):
+        with self.assertRaisesRegex(ValueError, 'invalid IoStore header size'):
+            self.parse(self.fixture(header_size=100))
+
+    def test_rejects_truncated_tables(self):
+        raw = self.fixture()
+        with self.assertRaisesRegex(ValueError, 'tables exceed file size'):
+            self.parse(raw[:-1])
+
+    def test_rejects_compression_method_out_of_range(self):
+        with self.assertRaisesRegex(ValueError, 'references method 2'):
+            self.parse(self.fixture(method=2))
+
+    def test_rejects_chunk_range_beyond_decoded_block_stream(self):
+        with self.assertRaisesRegex(ValueError, 'exceeds decoded block stream'):
+            self.parse(self.fixture(chunk_range=(3, 3)))
+
+    def test_accepts_valid_minimal_toc(self):
+        toc = self.parse(self.fixture())
+        self.assertEqual(toc.ranges, [(0, 4)])
+        self.assertEqual(toc.blocks, [(0, 4, 4, 0)])
+        self.assertEqual(toc.block_offsets, [0, 4])
+
+
 class TocReadToTests(unittest.TestCase):
     def fake_toc(self, raw, method=''):
         toc = uepak.Toc.__new__(uepak.Toc)
