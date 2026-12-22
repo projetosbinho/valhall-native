@@ -11,8 +11,23 @@ android {
         applicationId = "org.valhall.monitor"
         minSdk = 23
         targetSdk = 32
-        versionCode = 4
-        versionName = "0.4-diagonal-resize"
+        versionCode = 5
+        versionName = "0.5-stable-signature"
+    }
+
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file("valhall-debug.keystore")
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "valhall-debug"
+            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
     }
 
     compileOptions {
