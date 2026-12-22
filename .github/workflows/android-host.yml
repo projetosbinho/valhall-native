@@ -51,8 +51,6 @@ jobs:
           "$SDKMANAGER" --install "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Configure generic Android host
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
         run: |
           cmake -S android/host -B "$RUNNER_TEMP/nxhost-android" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
