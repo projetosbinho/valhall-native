@@ -738,8 +738,10 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
             if size != stored: raise ValueError(f'{toc.path}: shader group {g} is {size} bytes, its entry says {stored}')
             group_file.flush()
             if stored < raw:
-                group_file.seek(0)
-                d = decode(group_file.read(), raw)
+                # Map the compressed group rather than copying it into a large Python bytes object.
+                # OodleHost accepts any buffer-protocol object and writes it to the decoder pipe.
+                with mmap.mmap(group_file.fileno(), stored, access=mmap.ACCESS_READ) as packed:
+                    d = decode(packed, raw)
                 if len(d) != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
                 for at, nxt, s in spans:
                     target = code_base + offsets[s]
