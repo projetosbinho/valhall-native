@@ -216,7 +216,8 @@ void dm_oodle_serve_maybe(int late) {
             if (raw == MAP_FAILED) { raw = NULL; die("DM_OODLE_SERVE: temporary output mapping"); }
         }
         if (!read_all(0, comp, hdr[0])) die("DM_OODLE_SERVE: request cut short");
-        int64_t got = dec_run(comp, (int64_t)hdr[0], raw, (int64_t)hdr[1], scratch, (int64_t)scratch_n);
+        // Empty input or output has no valid Oodle payload; do not call the decoder with a NULL input mapping.
+        int64_t got = hdr[0] && hdr[1] ? dec_run(comp, (int64_t)hdr[0], raw, (int64_t)hdr[1], scratch, (int64_t)scratch_n) : -1;
         uint64_t out = got == (int64_t)hdr[1] ? (uint64_t)got : 0;
         if (!out && hdr[1] && bad++ < 8) LOG("[RED] DM_OODLE_SERVE: request %llu (%llu → %llu bytes) failed (decoder returned %lld)", (unsigned long long)n, (unsigned long long)hdr[0], (unsigned long long)hdr[1], (long long)got);
         write_all(1, &out, sizeof out);
