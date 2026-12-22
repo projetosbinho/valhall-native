@@ -60,9 +60,11 @@ class TargetedPakIndexTests(unittest.TestCase):
 
     def run_scan(self, names):
         self.FakePak.instances = []
-        with mock.patch.object(split.uepak, "Keys", self.FakeKeys), \\
-             mock.patch.object(split.uepak, "inline_shaders", return_value=True), \\
-             mock.patch.object(split.uepak, "Pak", self.FakePak):
+        with (
+            mock.patch.object(split.uepak, "Keys", self.FakeKeys),
+            mock.patch.object(split.uepak, "inline_shaders", return_value=True),
+            mock.patch.object(split.uepak, "Pak", self.FakePak),
+        ):
             return split.ue_legacy_jobs(
                 [("game.pak", "game.pak")], parts=1, names=names
             )
