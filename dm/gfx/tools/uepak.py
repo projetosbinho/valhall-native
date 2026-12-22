@@ -145,6 +145,10 @@ class OodleHost:
     def decode_to(self, comp, n, out, block=1 << 20):
         """Decode to a seekable output without materializing the full decoded group in Python memory.
         The host's Oodle decoder still needs its own complete destination buffer."""
+        if isinstance(block, bool) or not isinstance(block, int):
+            raise TypeError('block must be a positive integer')
+        if block <= 0:
+            raise ValueError('block must be a positive integer')
         try:
             self.p.stdin.write(struct.pack('<QQ', len(comp), n)); self.p.stdin.write(comp); self.p.stdin.flush()
             got = struct.unpack('<Q', self.p.stdout.read(8))[0]
@@ -156,7 +160,14 @@ class OodleHost:
         while left:
             part = self.p.stdout.read(min(block, left))
             if not part: raise ValueError('the game\'s Oodle host returned a short decoded stream')
-            out.write(part); left -= len(part)
+            view = memoryview(part)
+            written = 0
+            while written < len(view):
+                count = out.write(view[written:])
+                if not isinstance(count, int) or count <= 0 or count > len(view) - written:
+                    raise OSError('output stream made no valid progress while writing decoded Oodle data')
+                written += count
+            left -= len(part)
         self.n += 1
     def close(self):
         if self.p.poll() is None:
