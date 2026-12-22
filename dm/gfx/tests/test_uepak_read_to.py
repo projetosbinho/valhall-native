@@ -103,6 +103,54 @@ class TocReadToTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), raw)
         self.assertEqual(toc.read(0), raw)
 
+    def test_write_io_archive_copies_disk_spooled_group(self):
+        raw = b"shader-group-data"
+        toc = self.fake_toc(b"library metadata")
+        class Group:
+            path = "fixture.ucas"
+            encrypted = False
+            key = None
+            def read_to(self, index, out, decode=None):
+                out.write(raw)
+                return len(raw)
+        owner = Group()
+        tables = (b"", 1, b"h" * 20, [b"g" * 12], [], 1, [3],
+                  [(0, 1, len(raw), len(raw))], [0])
+        original = uepak.io_library_tables
+        try:
+            uepak.io_library_tables = lambda data, hw, what: tables
+            out = io.BytesIO()
+            self.assertEqual(uepak.write_io_archive(out, toc, 0, None,
+                                                   lambda gid: (owner, 0)), 1)
+            archive = out.getvalue()
+            self.assertTrue(archive.endswith(raw))
+        finally:
+            uepak.io_library_tables = original
+
+    def test_write_io_archive_decodes_oodle_group(self):
+        stored = b"packed"
+        raw = b"decoded shader bytes"
+        toc = self.fake_toc(b"library metadata")
+        class Group:
+            path = "fixture.ucas"
+            encrypted = False
+            key = None
+            def read_to(self, index, out, decode=None):
+                out.write(stored)
+                return len(stored)
+        tables = (b"", 1, b"h" * 20, [b"g" * 12], [], 1, [3],
+                  [(0, 1, len(raw), len(stored))], [0])
+        original = uepak.io_library_tables
+        try:
+            uepak.io_library_tables = lambda data, hw, what: tables
+            out = io.BytesIO()
+            decode = lambda data, size: raw if data == stored and size == len(raw) else b""
+            self.assertEqual(uepak.write_io_archive(out, toc, 0, decode,
+                                                   lambda gid: (Group(), 0)), 1)
+            self.assertTrue(out.getvalue().endswith(raw))
+        finally:
+            uepak.io_library_tables = original
+
     def test_toc_read_to_decodes_compressed_chunk(self):
         raw = b'IoStore-block-' * 30
         toc = self.fake_toc(raw, 'Zlib')
