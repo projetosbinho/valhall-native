@@ -2,6 +2,7 @@
 from pathlib import Path
 import io
 import sys
+import struct
 import tempfile
 import unittest
 import zlib
@@ -187,6 +188,78 @@ class TocReadToTests(unittest.TestCase):
         toc.block_size = 0
         with self.assertRaisesRegex(ValueError, 'invalid IoStore block size'):
             toc.read_to(0, out)
+
+
+class OodleHostDecodeToTests(unittest.TestCase):
+    class TrackingReader(io.BytesIO):
+        def __init__(self, data):
+            super().__init__(data)
+            self.read_sizes = []
+
+        def read(self, size=-1):
+            self.read_sizes.append(size)
+            return super().read(size)
+
+    class FakeProcess:
+        def __init__(self, response):
+            self.stdin = io.BytesIO()
+            self.stdout = OodleHostDecodeToTests.TrackingReader(response)
+
+    def fake_host(self, response):
+        host = uepak.OodleHost.__new__(uepak.OodleHost)
+        host.p = self.FakeProcess(response)
+        host.err = tempfile.TemporaryFile()
+        host.n = 0
+        return host
+
+    def test_decode_to_writes_output_in_bounded_chunks(self):
+        raw = b"decoded shader payload"
+        host = self.fake_host(struct.pack("<Q", len(raw)) + raw)
+        out = io.BytesIO()
+        try:
+            host.decode_to(b"packed", len(raw), out, block=3)
+            self.assertEqual(out.getvalue(), raw)
+            self.assertEqual(host.n, 1)
+            body_reads = host.p.stdout.read_sizes[1:]
+            self.assertTrue(body_reads)
+            self.assertLessEqual(max(body_reads), 3)
+            self.assertEqual(host.p.stdin.getvalue(),
+                             struct.pack("<QQ", 6, len(raw)) + b"packed")
+        finally:
+            host.err.close()
+
+    def test_decode_to_rejects_mismatched_output_header(self):
+        host = self.fake_host(struct.pack("<Q", 4) + b"data")
+        try:
+            with self.assertRaisesRegex(ValueError, "Oodle"):
+                host.decode_to(b"x", 5, io.BytesIO(), block=2)
+            self.assertEqual(host.n, 0)
+            self.assertEqual(host.p.stdout.tell(), 8)
+        finally:
+            host.err.close()
+
+    def test_decode_to_rejects_truncated_output(self):
+        host = self.fake_host(struct.pack("<Q", 5) + b"ab")
+        out = io.BytesIO()
+        try:
+            with self.assertRaisesRegex(ValueError, "short decoded stream"):
+                host.decode_to(b"x", 5, out, block=2)
+            self.assertEqual(out.getvalue(), b"ab")
+            self.assertEqual(host.n, 0)
+        finally:
+            host.err.close()
+
+    def test_decode_to_accepts_zero_length_output(self):
+        host = self.fake_host(struct.pack("<Q", 0))
+        out = io.BytesIO()
+        try:
+            host.decode_to(b"", 0, out, block=2)
+            self.assertEqual(out.getvalue(), b"")
+            self.assertEqual(host.n, 1)
+            self.assertEqual(host.p.stdout.read_sizes, [8])
+        finally:
+            host.err.close()
+
 
 
 if __name__ == '__main__':
