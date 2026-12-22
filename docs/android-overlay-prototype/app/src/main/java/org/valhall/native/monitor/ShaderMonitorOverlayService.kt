@@ -5,19 +5,39 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
-/** Draggable glass-style progress panel with an on-demand opacity control. */
+/** Floating project monitor: live public GitHub CI status, opacity and real window resizing. */
 class ShaderMonitorOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var overlay: View? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val networkExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private var statusView: TextView? = null
+    private var updatedView: TextView? = null
+    private var activeRunsView: TextView? = null
+    private var progressView: TextView? = null
+    private var progressBar: ProgressBar? = null
+    private var refreshStarted = false
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -51,10 +71,11 @@ class ShaderMonitorOverlayService : Service() {
             background = glassBackground()
             elevation = dp(18).toFloat()
             minimumWidth = dp(250)
+            minimumHeight = dp(220)
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(290),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -71,7 +92,7 @@ class ShaderMonitorOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Varal Shader Memory"
+            text = "Varhall Shader Memory"
             setTextColor(0xFFF0F3FF.toInt())
             textSize = 14f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -98,13 +119,48 @@ class ShaderMonitorOverlayService : Service() {
             bottomMargin = dp(12)
         })
 
-        root.addView(TextView(this).apply {
-            text = "Progresso: 50%"
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 23f
+        progressView = TextView(this).apply {
+            text = "Progresso dos marcos: 50%"
+            setTextColor(Color.WHITE)
+            textSize = 19f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(0, dp(1), 0, dp(5))
+        }
+        root.addView(progressView)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 50
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF39D98A.toInt())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x554A6178)
+            minimumHeight = dp(8)
+        }
+        root.addView(progressBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(9)).apply {
+            bottomMargin = dp(12)
         })
+
+        statusView = TextView(this).apply {
+            text = "GitHub: conectando..."
+            setTextColor(0xFFE8F0FF.toInt())
+            textSize = 13f
+            setPadding(0, 0, 0, dp(5))
+        }
+        root.addView(statusView)
+
+        activeRunsView = TextView(this).apply {
+            text = "Workflows ativos: —"
+            setTextColor(0xFFD4DDF2.toInt())
+            textSize = 12f
+            setPadding(0, 0, 0, dp(3))
+        }
+        root.addView(activeRunsView)
+
+        updatedView = TextView(this).apply {
+            text = "Aguardando primeira atualização"
+            setTextColor(0xFFB5C2DA.toInt())
+            textSize = 11f
+        }
+        root.addView(updatedView)
 
         val opacityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -115,7 +171,6 @@ class ShaderMonitorOverlayService : Service() {
         val opacityBar = SeekBar(this).apply {
             max = 100
             progress = 95
-            thumb?.mutate()?.setTint(Color.WHITE)
             progressTintList = android.content.res.ColorStateList.valueOf(0xFF8D9CFF.toInt())
             thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             contentDescription = "Ajustar transparência do painel"
@@ -130,56 +185,13 @@ class ShaderMonitorOverlayService : Service() {
         opacityRow.addView(opacityValue)
         root.addView(opacityRow)
 
-        val sizeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            setPadding(0, dp(8), 0, dp(2))
-        }
-        val sizeBar = SeekBar(this).apply {
-            max = 100
-            progress = 40
-            thumb?.mutate()?.setTint(Color.WHITE)
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF8D9CFF.toInt())
-            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            contentDescription = "Ajustar tamanho da janela"
-        }
-        val sizeValue = TextView(this).apply {
-            text = "100%"
-            textSize = 11f
-            setTextColor(0xFFE8E9FF.toInt())
-            setPadding(dp(7), 0, 0, 0)
-        }
-        sizeRow.addView(sizeBar, LinearLayout.LayoutParams(0, dp(36), 1f))
-        sizeRow.addView(sizeValue)
-        root.addView(sizeRow)
+        // Flexible space keeps the footer anchored to the lower edge as the window grows.
+        root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
 
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, dp(5), 0, 0)
-        }
-        val resizeHandle = TextView(this).apply {
-            text = "⤢"
-            textSize = 23f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = circularGlow()
-            elevation = dp(7).toFloat()
-            contentDescription = "Redimensionar janela arrastando na diagonal"
-            isClickable = true
-            isFocusable = true
-        }
-        val sizeButton = TextView(this).apply {
-            text = "↗"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = circularGlow()
-            elevation = dp(7).toFloat()
-            contentDescription = "Mostrar controle de tamanho"
-            isClickable = true
-            isFocusable = true
+            setPadding(0, dp(7), 0, 0)
         }
         val opacityButton = TextView(this).apply {
             text = "✦"
@@ -192,50 +204,21 @@ class ShaderMonitorOverlayService : Service() {
             isClickable = true
             isFocusable = true
         }
-        footer.addView(resizeHandle, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-            marginEnd = dp(9)
-        })
-        footer.addView(sizeButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-            marginEnd = dp(9)
-        })
-        footer.addView(opacityButton, LinearLayout.LayoutParams(dp(36), dp(36)))
-        root.addView(footer)
-
-        resizeHandle.setOnTouchListener(object : View.OnTouchListener {
-            private var startScale = 1f
-            private var startX = 0f
-            private var startY = 0f
-
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startScale = root.scaleX
-                        startX = event.rawX
-                        startY = event.rawY
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.rawX - startX
-                        val dy = event.rawY - startY
-                        val change = (dx + dy) / (2f * dp(260))
-                        val scale = (startScale + change).coerceIn(0.70f, 1.45f)
-                        root.scaleX = scale
-                        root.scaleY = scale
-                        if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
-                        return true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
-                }
-                return false
-            }
-        })
-
-        sizeButton.setOnClickListener {
-            val show = sizeRow.visibility != View.VISIBLE
-            sizeRow.visibility = if (show) View.VISIBLE else View.GONE
-            sizeButton.contentDescription =
-                if (show) "Ocultar controle de tamanho" else "Mostrar controle de tamanho"
+        val resizeHandle = TextView(this).apply {
+            text = "◢"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFE6EEFF.toInt())
+            contentDescription = "Arraste o canto para redimensionar a janela"
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(5), dp(5), dp(2), dp(2))
         }
+        footer.addView(opacityButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            marginEnd = dp(8)
+        })
+        footer.addView(resizeHandle, LinearLayout.LayoutParams(dp(42), dp(42)))
+        root.addView(footer)
 
         opacityButton.setOnClickListener {
             val show = opacityRow.visibility != View.VISIBLE
@@ -243,19 +226,6 @@ class ShaderMonitorOverlayService : Service() {
             opacityButton.contentDescription =
                 if (show) "Ocultar controle de transparência" else "Mostrar controle de transparência"
         }
-
-        sizeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val clamped = progress.coerceIn(0, 100)
-                val scale = 0.70f + (clamped / 100f) * 0.75f
-                root.scaleX = scale
-                root.scaleY = scale
-                sizeValue.text = "\${(scale * 100).toInt()}%"
-                if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
 
         opacityBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -268,7 +238,39 @@ class ShaderMonitorOverlayService : Service() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        // Drag from the title area without interfering with the close or sparkle controls.
+        // Resize the actual WindowManager bounds, not just the rendered View scale.
+        resizeHandle.setOnTouchListener(object : View.OnTouchListener {
+            private var startWidth = 0
+            private var startHeight = 0
+            private var startRawX = 0f
+            private var startRawY = 0f
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startWidth = root.width
+                        startHeight = root.height
+                        startRawX = event.rawX
+                        startRawY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val metrics = resources.displayMetrics
+                        val maxWidth = metrics.widthPixels - dp(24)
+                        val maxHeight = metrics.heightPixels - dp(48)
+                        params.width = (startWidth + (event.rawX - startRawX).toInt())
+                            .coerceIn(dp(240), maxWidth)
+                        params.height = (startHeight + (event.rawY - startRawY).toInt())
+                            .coerceIn(dp(220), maxHeight)
+                        if (root.isAttachedToWindow) windowManager.updateViewLayout(root, params)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                }
+                return false
+            }
+        })
+
+        // Drag the title to move the floating window without affecting its size.
         title.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0
             private var startY = 0
@@ -297,9 +299,81 @@ class ShaderMonitorOverlayService : Service() {
 
         overlay = root
         windowManager.addView(root, params)
+        startGitHubRefresh()
+    }
+
+    private fun startGitHubRefresh() {
+        if (refreshStarted) return
+        refreshStarted = true
+        networkExecutor.scheduleWithFixedDelay({
+            try {
+                val endpoint = URL("https://api.github.com/repos/projetoskleberson/valhall-native/actions/runs?per_page=10")
+                val connection = endpoint.openConnection() as HttpURLConnection
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                connection.setRequestProperty("User-Agent", "Valhall-Shader-Memory-Monitor")
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+
+                val rootJson = JSONObject(body)
+                val runs = rootJson.optJSONArray("workflow_runs")
+                var active = 0
+                var latestName = "Nenhum workflow encontrado"
+                var latestStatus = "Sem execuções"
+                var latestConclusion = ""
+                var latestTime = ""
+                if (runs != null && runs.length() > 0) {
+                    for (i in 0 until runs.length()) {
+                        val run = runs.getJSONObject(i)
+                        if (run.optString("status") != "completed") active++
+                    }
+                    val latest = runs.getJSONObject(0)
+                    latestName = latest.optString("name", "Workflow")
+                    latestStatus = latest.optString("status", "desconhecido")
+                    latestConclusion = latest.optString("conclusion", "")
+                    latestTime = latest.optString("updated_at", latest.optString("created_at", ""))
+                }
+                val name = latestName
+                val status = latestStatus
+                val conclusion = latestConclusion
+                val activeCount = active
+                val time = latestTime
+                mainHandler.post {
+                    if (overlay?.isAttachedToWindow != true) return@post
+                    val resultLabel = when {
+                        status != "completed" -> "Em execução"
+                        conclusion == "success" -> "Sucesso"
+                        conclusion == "failure" -> "Falhou"
+                        conclusion.isNotBlank() -> conclusion
+                        else -> "Concluído"
+                    }
+                    statusView?.text = "Último workflow: $name — $resultLabel"
+                    activeRunsView?.text = "Workflows ativos: $activeCount"
+                    val formatted = try {
+                        val parsed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+                            .parse(time.take(19))
+                        "Atualizado: " + SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR")).format(parsed ?: Date())
+                    } catch (_: Exception) {
+                        "Atualizado agora"
+                    }
+                    updatedView?.text = formatted + " · consulta a cada 60 s"
+                }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    if (overlay?.isAttachedToWindow == true) {
+                        statusView?.text = "GitHub: sem conexão no momento"
+                        updatedView?.text = "Tentaremos novamente em 60 s"
+                    }
+                }
+            }
+        }, 0, 60, TimeUnit.SECONDS)
     }
 
     override fun onDestroy() {
+        networkExecutor.shutdownNow()
         overlay?.let { if (it.isAttachedToWindow) windowManager.removeView(it) }
         overlay = null
         super.onDestroy()
