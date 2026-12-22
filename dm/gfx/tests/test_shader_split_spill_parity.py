@@ -4,7 +4,10 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import os
 
+# shader_split loads a game profile at import time; use the CI fixture profile.
+os.environ.setdefault('DM_GAME', '0100000000010000')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import shader_split as split
 
