@@ -146,7 +146,7 @@ class TocReadToTests(unittest.TestCase):
         try:
             uepak.io_library_tables = lambda data, hw, what: tables
             out = io.BytesIO()
-            decode = lambda data, size: raw if data == stored and size == len(raw) else b""
+            decode = lambda data, size: raw if bytes(data) == stored and size == len(raw) else b""
             self.assertEqual(uepak.write_io_archive(out, toc, 0, decode,
                                                    lambda gid: (Group(), 0)), 1)
             self.assertTrue(out.getvalue().endswith(raw))
