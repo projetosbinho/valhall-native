@@ -621,7 +621,7 @@ class Toc:
         off, ln = self.ranges[i]
         if off < 0 or ln < 0: raise ValueError(f'{self.path}: chunk {i} has a negative range')
         stream_size = sum(block[2] for block in self.blocks)
-        if off + ln > stream_size: raise ValueError(f'{self.path}: chunk {i} range {off:#x}..{off + ln:#x} exceeds {stream size {stream_size:#x}')
+        if off + ln > stream_size: raise ValueError(f'{self.path}: chunk {i} range {off:#x}..{off + ln:#x} exceeds stream size {stream_size:#x}')
         first = off // self.block_size
         skip, left = off - first * self.block_size, ln
         for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
