@@ -3178,22 +3178,36 @@ def ue_legacy_jobs(files, parts=64, mains=(), names=None):   # PEANUTS(upstream-
     paks = [(p, r) for p, r in files if p.endswith('.pak') and inline(p)]
     if not paks: return [], set()
     view, keys, mounts = {}, {}, {}   # PEANUTS(upstream-candidate): mounts for targeted member matching
+    label_of = lambda p, name: re.sub(r"^(\.\./)+", "", posixpath.normpath(mounts[p] + name))
+    def add_pak_members(p, r, pk, wanted=None):
+        for name in pk.files:
+            if pk.version == 6 and os.path.splitext(name)[1].lower() in UE_LEGACY_SKIP_EXTS: continue
+            if wanted is not None and label_of(p, name) not in wanted: continue
+            view[(os.path.dirname(p), posixpath.normpath(pk.mount + name))] = (p, r, name, pk.entry(name)['raw'])
+        for name in pk.deleted:
+            view.pop((os.path.dirname(p), posixpath.normpath(pk.mount + name)), None)
+    targeted = bool(names) and any(names.values())
+    opened = []
     for p, r in sorted(paks, key=lambda x: (x[1].endswith('_P.pak'), x[1])):   # patch paks last, so they replace; one view per pak folder (one per version given)
         try:   # all of a pak's names or none: a patch pak read halfway would still replace the base pak's files
             keys[p] = key_of(p); pk = uepak.Pak(p, keys[p]); mounts[p] = pk.mount
-            view.update({(os.path.dirname(p), posixpath.normpath(pk.mount + name)): (p, r, name, pk.entry(name)['raw']) for name in pk.files if pk.version != 6 or os.path.splitext(name)[1].lower() not in UE_LEGACY_SKIP_EXTS})   # PEANUTS(upstream-candidate): posixpath, pak paths use '/' on every host; skip pure non-shader asset extensions
-            for name in pk.deleted: view.pop((os.path.dirname(p), posixpath.normpath(pk.mount + name)), None)   # PEANUTS(upstream-candidate): a patch pak's deletion records hide the older copy, as in the engine (uepak.DELETED)
+            opened.append((p, r, keys[p]))
+            add_pak_members(p, r, pk, names.get(r, set()) if targeted else None)
         except (OSError, ValueError) as e: print(f'[RED] /{r}: the pak cannot be read ({e}); its shaders are left out', flush=True)
-    if names:   # PEANUTS(upstream-candidate): targeted UE legacy pak scan: read only the members named by shader_map.tsv (profile_differs falls back to full scan if anything differs)
-        label_of = lambda p, name: re.sub(r"^(\.\./)+", "", posixpath.normpath(mounts[p] + name))
-        keep = {k: v for k, v in view.items() if (m := names.get(v[1])) and label_of(v[0], v[2]) in m}
-        found_m = {(v[1], label_of(v[0], v[2])) for v in keep.values()}
+    if targeted:   # PEANUTS(upstream-candidate): targeted profile scan first; full scan remains the safe fallback
+        found_m = {(v[1], label_of(v[0], v[2])) for v in view.values()}
         want_m = {(r, m) for r, ms in names.items() for m in ms}
         if want_m and want_m <= found_m:
-            print(f'targeted UE pak: {len(keep):,} of {len(view):,} members hold the shaders of the profile\'s shader_map.tsv; only these are read', flush=True)
-            view = keep
+            print(f'targeted UE pak: {len(view):,} of {len(want_m):,} profile members found; only these are read', flush=True)
         elif want_m:
             print(f'[RED] targeted UE pak: {len(want_m - found_m):,} of the map\'s pak members were not found; every member is read', flush=True)
+            view.clear()
+            for p, r, pak_key in opened:
+                try:
+                    pk = uepak.Pak(p, pak_key)
+                    add_pak_members(p, r, pk)
+                except (OSError, ValueError) as e:
+                    print(f'[RED] /{r}: the pak cannot be read during full-scan fallback ({e}); its shaders are left out', flush=True)
     chunks, taken, folders = {}, {p for p, _ in paks}, {os.path.dirname(p) for p, _ in paks}
     for p, r in sorted(((p, r) for p, r in files if p.endswith('.utoc') and os.path.dirname(p) in folders), key=lambda x: uepak.mount_order(x[0])):
         try: t = uepak.Toc(p)
