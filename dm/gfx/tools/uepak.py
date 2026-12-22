@@ -441,7 +441,9 @@ class Pak:
         elif e['method'] == 'LZ4': import lz4.block; decode = lambda b, k: lz4.block.decompress(b, uncompressed_size=lz4_raw(b, k, path)); bad = (lz4.block.LZ4BlockError,)
         elif not decode: raise ValueError(f'{path} is {e["method"]}-compressed in the pak')
         left, total = e['raw'], 0
+        if left and e['block_size'] <= 0: raise ValueError(f'{self.path}: {path} has an invalid pak compression block size')
         for i, (s, n) in enumerate(e['blocks']):
+            if not left: raise ValueError(f'{self.path}: {path} has extra pak compression blocks after its raw size')
             k = min(left, e['block_size'])
             try: b = decode(self.read_at(e['off'] + s, n, e['encrypted']), k)
             except bad as x: raise ValueError(f'{self.path}: {path} block {i} does not decode ({x})') from None
