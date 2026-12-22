@@ -193,14 +193,21 @@ void dm_oodle_serve_maybe(int late) {
     if (late != (g_dec.lz5 != NULL)) return;
     enum { SLACK = 0x10000 };
     size_t scratch_n = 16u << 20; uint8_t *scratch = malloc(scratch_n), *comp = NULL; size_t comp_cap = 0; uint64_t n = 0, bad = 0;   // the decoder's work memory, as for a job
-    FILE *raw_file = tmpfile(); if (!scratch || !raw_file) die("DM_OODLE_SERVE: decoder or temporary output memory");
-    int raw_fd = fileno(raw_file); uint8_t *raw = NULL; size_t raw_cap = 0;   // file-backed mapping: avoid a giant private malloc for decoded groups
+    FILE *comp_file = tmpfile(), *raw_file = tmpfile();
+    if (!scratch || !comp_file || !raw_file) die("DM_OODLE_SERVE: decoder or temporary input/output memory");
+    int comp_fd = fileno(comp_file), raw_fd = fileno(raw_file); uint8_t *raw = NULL; size_t raw_cap = 0;   // file-backed mappings avoid giant private input/output buffers
     LOG("DM_OODLE_SERVE: %s at main+%#llx, requests on stdin", g_dec.name, (unsigned long long)g_dec.off);
     for (;;) {
         uint64_t hdr[2];
         if (!read_all(0, hdr, sizeof hdr)) break;
         if (hdr[0] > (1ull << 32) || hdr[1] > (1ull << 32)) die("DM_OODLE_SERVE: request too large (%#llx → %#llx)", (unsigned long long)hdr[0], (unsigned long long)hdr[1]);
-        if (hdr[0] > comp_cap) { free(comp); comp_cap = hdr[0]; if (!(comp = malloc(comp_cap))) die("DM_OODLE_SERVE: input buffer"); }
+        if (hdr[0] > comp_cap) {
+            if (comp) munmap(comp, comp_cap);
+            comp_cap = (size_t)(hdr[0] ? hdr[0] : 1);
+            if (ftruncate(comp_fd, (off_t)comp_cap)) die("DM_OODLE_SERVE: temporary input resize");
+            comp = mmap(NULL, comp_cap, PROT_READ | PROT_WRITE, MAP_SHARED, comp_fd, 0);
+            if (comp == MAP_FAILED) { comp = NULL; die("DM_OODLE_SERVE: temporary input mapping"); }
+        }
         if (hdr[1] + SLACK > raw_cap) {
             if (raw) munmap(raw, raw_cap);
             raw_cap = (size_t)(hdr[1] + SLACK);
@@ -216,7 +223,9 @@ void dm_oodle_serve_maybe(int late) {
         if (out) write_all(1, raw, (size_t)out);
         n++;
     }
-    if (raw) munmap(raw, raw_cap); fclose(raw_file); free(comp); free(scratch);
+    if (raw) munmap(raw, raw_cap);
+    if (comp) munmap(comp, comp_cap);
+    fclose(raw_file); fclose(comp_file); free(scratch);
     LOG("DM_OODLE_SERVE: %llu requests, %llu failed", (unsigned long long)n, (unsigned long long)bad);
     fflush(stderr); _exit(bad ? 1 : 0);
 }
