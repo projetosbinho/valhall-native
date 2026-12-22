@@ -37,8 +37,6 @@ jobs:
           sudo apt-get install --yes ninja-build
 
       - name: Install Android NDK and CMake
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
