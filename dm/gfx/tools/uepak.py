@@ -777,21 +777,21 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
                                 for at, nxt, s in spans:
                                     target = code_base + offsets[s]
                                     if pos != target: dest.seek(target); pos = target
-                                    dest.write(d[at:nxt]); pos += nxt - at
+                                    dest.write(memoryview(d)[at:nxt]); pos += nxt - at
                     else:
                         d = decode(packed, raw)
                         if len(d) != raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
                         for at, nxt, s in spans:
                             target = code_base + offsets[s]
                             if pos != target: dest.seek(target); pos = target
-                            dest.write(d[at:nxt]); pos += nxt - at
+                            dest.write(memoryview(d)[at:nxt]); pos += nxt - at
             else:
                 with mmap.mmap(group_file.fileno(), stored, access=mmap.ACCESS_READ) as d:
                     if len(d) < raw: raise ValueError(f'{toc.path}: shader group {g} decoded to {len(d)} bytes, its entry says {raw}')
                     for at, nxt, s in spans:
                         target = code_base + offsets[s]
                         if pos != target: dest.seek(target); pos = target
-                        dest.write(d[at:nxt]); pos += nxt - at
+                        dest.write(memoryview(d)[at:nxt]); pos += nxt - at
     return n
 # PEANUTS end
 
