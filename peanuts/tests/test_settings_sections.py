@@ -26,6 +26,8 @@ def built_rows():
     main = MAIN.read_text(encoding='utf-8')
     body = between(main, 'private void buildSettings(LinearLayout content)', '/** A settings group\'s card of rows')
     rows = ROW.findall(body)
+    # Localized row titles use I18n.t instead of a literal third argument.
+    rows += re.findall(r'new Ui\\.Setting\\((?:this|a), "[^"]*", I18n\\.t\\("([^"]+)"', body)
     for owner in ('ScreenMode', 'ResScale'):   # perf.addView(ScreenMode.defaultRow(this).view): the row is built in its own file
         if f'{owner}.defaultRow(this)' in body:
             src = (MAIN.parent / f'{owner}.java').read_text(encoding='utf-8')
@@ -132,7 +134,144 @@ class Wiring(unittest.TestCase):
         self.assertRegex(main, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.glancesNow\(\);[^\n]*\n\s*\}', 'the resume')
         self.assertRegex(main, r'if \(ReleasePage\.back\(this\)\) return;[^\n]*\n\s*if \(dev\.peanuts\.ui\.SettingsPage\.onBack\(this\)\) return;')
         body = between(main, 'private void buildSettings(LinearLayout content)', '/** A settings group\'s card of rows')
-        self.assertRegex(body, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.lay\(this, content\);[^\n]*\n\s*\}\s*$')
+        self.assertRegex(body, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.lay\(this, content\);[^\n]*\n\s*settingsLaid = true;\s*\}\s*
+
+    def test_focus_frame_where_the_view_shows(self):
+        """PadFocus.watch puts its frame on through FocusFrame.at (a one-line, centred button or tab scrolls far, and a foreground is drawn scrolled);
+        FocusFrame draws it scrolled back and counts as the focus look, so no grey default highlight"""
+        pad = (MAIN.parent / 'PadFocus.java').read_text(encoding='utf-8')
+        line = [l for l in pad.splitlines() if 'FocusFrame.at' in l]
+        self.assertEqual(len(line), 1)
+        self.assertIn('now.setForeground(dev.peanuts.ui.FocusFrame.at(now, frame(now.getContext())));', line[0])
+        self.assertIn('// PEANUTS', line[0])
+        frame = (UI / 'FocusFrame.java').read_text(encoding='utf-8')
+        self.assertIn('canvas.translate(sx, sy)', frame)
+        self.assertRegex(frame, r'hasFocusStateSpecified\(\) \{ return true; \}')
+        self.assertRegex(frame, r'isStateful\(\) \{ return true; \}')
+
+    def test_dpad_between_sidebar_and_page(self):
+        """Wide: the page keeps the D-pad going up and down, left goes to the selected entry; right from an entry goes to where the focus was, else the
+        page's first item; About marks its tab's first item and the tabs' down goes there"""
+        page = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
+        self.assertIn('LinearLayout col = new Page(a);', page)
+        self.assertIn('ScrollView side = new Side(a);', page)
+        self.assertIn('lastFocus.put(current, now)', page)
+        about = (UI / 'AboutPage.java').read_text(encoding='utf-8')
+        self.assertIn('first.setFocusedByDefault(true);', about)
+        self.assertIn('setNextFocusDownId(first.getId())', about)
+
+    def test_tablet_back_from_advanced_keeps_the_section(self):
+        # On a tablet, Advanced replaced Settings' column, its detach was taken for Settings closing, and Back from Advanced landed on the tiles
+        # (#315's review). The tiles come back only by Back from a section's page (showHub) and when Home is built (homeBuilt)
+        page = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
+        detach = between(page, 'public void onViewDetachedFromWindow(View v) {', '\n            }\n')
+        self.assertNotIn('atHub', detach, "Settings' column detached (Home, or Advanced over it) changes nothing of what shows")
+        on = [m.start() for m in re.finditer(r'(?<!boolean )\batHub = true;', page)]   # not its first value
+        self.assertEqual(len(on), 2, 'the tiles come back in two places only')
+        show_hub = page.index('private static void showHub(boolean animate) {')
+        home = page.index('static void homeBuilt() { atHub = true; direct = false; }')
+        self.assertEqual(sorted(on), sorted([page.index('atHub = true;', show_hub), home + len('static void homeBuilt() { ')]))
+        bottom = (UI / 'BottomScreen.java').read_text(encoding='utf-8')
+        self.assertIn('SettingsPage.homeBuilt();', between(bottom, 'public static void home(Activity a, Runnable settings) {', '\n    }\n'))
+        main = MAIN.read_text(encoding='utf-8')
+        self.assertIn('dev.peanuts.ui.BottomScreen.home(this, () -> page(true));', between(main, 'private void buildHome(LinearLayout content) {', '\n    }\n'))
+        # Back from Advanced builds Settings again (closeAdvanced), and lay() then shows the section it left
+        self.assertIn('if (advancedOpen) closeAdvanced();', main)
+        self.assertIn('if (!wide && hub) showHub(false);\n        else show(current, false);\n        atHub = hub;', page)
+
+    def test_controls_card_counts_controllers(self):
+        """The phone's Controls card: how many controllers are connected, in words that fit a card (the Controllers row names each one)"""
+        g = between((UI / 'SettingsPage.java').read_text(encoding='utf-8'), 'private static CharSequence glance(', '\n    }\n')
+        self.assertIn('} else if (s.key.equals("controls")) {', g)
+        self.assertIn('ControllersActivity.connectedShort(dev.peanuts.controllers.ControllersActivity.connected(a))', g)
+        act = (APP / 'main/java/dev/peanuts/controllers/ControllersActivity.java').read_text(encoding='utf-8')
+        self.assertIn('public static String connectedShort(int n) { return n <= 0 ? "None connected" : n + " connected"; }', act)
+        self.assertIn('List<InputDevice> all = gamepads(a);', between(act, 'public static String summary(Activity a) {', '\n    }\n'))   # the same count as the row
+        page = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
+        self.assertIn('if (s.key.equals("controls")) followControllers(a, t, g);', page, 'the card follows controllers that come and go')
+        f = between(page, 'private static void followControllers(', '\n    }\n')
+        self.assertIn('onInputDeviceAdded(int id) { glance.run(); }', f)
+        self.assertIn('onInputDeviceRemoved(int id) { glance.run(); }', f)
+        self.assertIn('onViewAttachedToWindow(View v) { im.registerInputDeviceListener(l, new android.os.Handler(android.os.Looper.getMainLooper()));', f, 'on the main thread, while the card shows')
+        self.assertIn('onViewDetachedFromWindow(View v) { im.unregisterInputDeviceListener(l); }', f, 'no listener left behind')
+        self.assertIn('public static void glancesNow()', page)
+        for words in ('None connected', '1 connected', '8 connected'):
+            self.assertLessEqual(len(words), 26, 'fits a card (SettingsSections.GLANCE_LONGEST)')
+
+    def test_phone_upright_opens_on_the_sections(self):
+        """Not wide and not a tablet (a phone upright): Settings opens on cards of its sections (About on top, Developer as a row at the end, the
+        others two by two with what they are set to now), a section's page has Back to them, and Back from them goes on to Home; the drawer is gone"""
+        page = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
+        hub = between(page, 'private static LinearLayout hub(Activity a) {', '\n    }\n')
+        self.assertIn('if (!tablet) { overview(a, col); return col; }', hub)
+        overview = between(page, 'private static void overview(Activity a, LinearLayout col) {', '\n    }\n')
+        self.assertIn('for (SettingsSections.Section s : SettingsSections.ALL) if (!s.key.equals("about") && !s.key.equals("developer")) grid.add(s);',
+                      overview, 'every section, as the sidebar has them: the grid, About and Developer')
+        self.assertIn('appCard(a)', overview)
+        self.assertIn('SettingsSections.section("developer")', overview)
+        self.assertIn('r.view.setTag(new Entry(dev.key));', overview)
+        for name in ('private static View appCard(Activity a) {', 'private static View card(Activity a, SettingsSections.Section s) {'):
+            body = between(page, name, '\n    }\n')
+            self.assertIn('setTag(new Entry(s.key));', body, 'Back puts a controller on the card of the section it left (showHub, tileOf)')
+            self.assertIn('setOnClickListener(v -> open(v, s.key));', body)
+            self.assertIn('setFocusable(true);', body)
+            self.assertIn('glances.add(g);', body, 'what it says is written again when the sections show')
+        self.assertIn('for (Runnable g : glances) g.run();', between(page, 'private static void showHub(boolean animate) {', '\n    }\n'))
+        self.assertIn('facts = SettingsSections.glance(s, SettingsPage::valueNow);', page)
+        self.assertIn('facts.add(new String[] {"Games", String.valueOf(lib.gamesShown())});', page, "Library's card counts as Home's All and Rescan do")
+        self.assertIn('if (!wide) h.addView(PUi.back(a, v -> { if (direct && !tablet) back(a); else toHub(); }));', between(page, 'private static View top(', '\n    }\n'))
+        self.assertIn('if (wide || atHub || (direct && !tablet) || a != owner', between(page, 'public static boolean onBack(Activity a) {', '\n    }\n'))
+        self.assertIn('h.addView(PUi.back(a, v -> back(a)));', hub, "the cards' Back: Home")
+        self.assertNotIn('openDrawer', page)
+        glance = between((UI / 'SettingsSections.java').read_text(encoding='utf-8'), 'private static final String[][] GLANCE = {', '};')
+        built = set(built_rows())
+        for title in re.findall(r'"[a-z]+", ((?:"[^"]+", "[^"]+"(?:, )?)+)', glance):
+            for t in re.findall(r'"([^"]+)", "[^"]+"', title):
+                self.assertIn(t, built, f'a card shows the value of {t}, a row Settings builds')
+
+    def test_control_interface_names_sections(self):
+        ctl = (REPO / 'android/app/src/main/java/dev/peanuts/ctl/Ctl.java').read_text(encoding='utf-8')
+        self.assertIn('dev.peanuts.ui.SettingsPage.go(a, section)', ctl)
+        self.assertNotIn('private static boolean scrollTo(', ctl)
+        doc = (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8')
+        sections, _ = table()
+        for _, label, _ in sections:
+            self.assertTrue(f'`{label}`' in doc, f'CONTROL.md names the section {label}')
+
+
+class Lifetime(unittest.TestCase):
+    def test_nothing_of_a_gone_activity_is_kept(self):
+        # SettingsPage keeps Settings' activity, rows, pages and sheets in static fields while it shows. Once the activity is destroyed, forget() lets go
+        # of every one of them (#315's review: they stayed until the next lay()); the section that shows is kept for the activity made again
+        page = (UI / 'SettingsPage.java').read_text(encoding='utf-8')
+        held = re.findall(r'^    private static (?:final )?([\w.<>, ]+?) (\w+)(?: = [^;]+)?;', page, re.M)
+        views = re.compile(r'\b(Activity|View|LinearLayout|Dialog|AlertDialog|CharSequence)\b')
+        names = [n for t, n in held if views.search(t)]
+        self.assertGreaterEqual(len(names), 12, names)
+        forget = between(page, 'static void forget(Activity a) {', '\n    }\n')
+        for n in names:
+            self.assertRegex(forget, r'\b' + n + r'(?: = null;|\.clear\(\);)', n + " still holds the gone activity's views")
+        for kept in ('current', 'atHub'):
+            self.assertNotRegex(forget, r'\b' + kept + r' = ', kept + ' is what shows: kept')
+        self.assertIn('if (a != owner) return;', forget, 'a newer activity laid Settings out since: its views stay')
+        lay = between(page, 'public static void lay(Activity a, LinearLayout content) {', '\n    }\n')
+        self.assertIn('if (owner != a) a.registerActivityLifecycleCallbacks(new Gone());', lay, "the activity's own callbacks, once per activity")
+        self.assertIn('@Override public void onActivityDestroyed(Activity x) { forget(x); }', page)
+
+
+class Text(unittest.TestCase):
+    def test_ui_rules(self):
+        for f in ('SettingsSections.java', 'SettingsPage.java'):
+            src = (UI / f).read_text(encoding='utf-8')
+            strings = ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', src))
+            for bad in ('·', '•', ' - ', '–', '—', '!'):
+                self.assertNotIn(bad, strings, f'{f}: {bad!r} in its text')
+            self.assertIsNone(re.search('[\U0001F300-\U0001FAFF☀-➿]', strings), f'{f}: an emoji in its text')
+
+
+if __name__ == '__main__':
+    unittest.main()
+)
 
     def test_focus_frame_where_the_view_shows(self):
         """PadFocus.watch puts its frame on through FocusFrame.at (a one-line, centred button or tab scrolls far, and a foreground is drawn scrolled);
