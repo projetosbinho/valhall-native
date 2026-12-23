@@ -137,10 +137,10 @@ class CodeSpillTests(unittest.TestCase):
             old = spill.put(b"first decoder attempt")
             spill.reset()
             self.assertEqual(spill._file.seek(0, 2), 0)
-            new = spill.put(b"fallback decoder")
+            new = spill.put(b"first decoder attempt")  # same size/range as old data
             self.assertEqual(new.offset, 0)
-            self.assertEqual(spill.read(new), b"fallback decoder")
-            with self.assertRaises(ValueError):
+            self.assertEqual(spill.read(new), b"first decoder attempt")
+            with self.assertRaisesRegex(ValueError, "discarded generation"):
                 spill.read(old)
 
     def test_empty_payload(self):
