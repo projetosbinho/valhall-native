@@ -41,7 +41,7 @@ jobs:
               "manual refresh control": 'id="refresh"' in html,
               "five-minute polling": "setInterval(refresh,300000)" in html,
               "run links": "run.html_url" in html,
-              "safe new-tab links": "a.rel='noopener'" in html,
+              "safe new-tab links": "noopener noreferrer" in html,
               "error handling": "catch(e)" in html,
           }
           for name, ok in checks.items():
