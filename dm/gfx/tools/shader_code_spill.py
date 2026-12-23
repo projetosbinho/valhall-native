@@ -32,6 +32,7 @@ class CodeRef:
     offset: int
     length: int
     key: str | None = None
+    generation: int = 0
 
 
 class CodeSpill:
@@ -49,6 +50,7 @@ class CodeSpill:
         self._file: BinaryIO = tempfile.TemporaryFile(mode="w+b", dir=directory)
         self._chunk_size = chunk_size
         self._closed = False
+        self._generation = 0
 
     def _check_open(self) -> None:
         if self._closed:
@@ -69,19 +71,22 @@ class CodeSpill:
             self._file.truncate()
             self._file.seek(0, os.SEEK_END)
             raise
-        return CodeRef(offset, len(view), key)
+        return CodeRef(offset, len(view), key, self._generation)
 
     def reset(self) -> None:
         """Discard all stored payloads before retrying a complete split pass."""
         self._check_open()
         self._file.seek(0)
         self._file.truncate()
+        self._generation += 1
 
     def _validate(self, ref: CodeRef) -> None:
         if not isinstance(ref, CodeRef):
             raise TypeError("expected a CodeRef")
         if ref.offset < 0 or ref.length < 0:
             raise ValueError("invalid shader spill reference")
+        if ref.generation != self._generation:
+            raise ValueError("shader spill reference belongs to a discarded generation")
         end = self._file.seek(0, os.SEEK_END)
         if ref.offset + ref.length > end:
             raise ValueError("shader spill reference is outside the file")
