@@ -4,7 +4,7 @@
 
 # Valhall Native
 
-**Valhall Native** is a 100% free, open-source (**GPL-3.0**) native Android runner focused exclusively on **ARM Mali & Immortalis GPUs** (MediaTek Dimensity/Helio, Google Tensor, Exynos Mali).
+**Valhall Native** is a 100% free, open-source (**GPL-3.0-or-later**) native Android runner focused exclusively on **ARM Mali & Immortalis GPUs** (MediaTek Dimensity/Helio, Google Tensor, Exynos Mali).
 
 It builds on the Mali Vulkan optimization stack, TBDR tuning, and console-oriented UX designed for handhelds and mobile devices without proprietary graphics workarounds.
 
@@ -91,7 +91,7 @@ Progress is tracked against explicit acceptance gates for the shader-memory work
 
 ## Credits & License
 
-Valhall Native is released under **GPL-3.0**.
+The project is licensed GPL-3.0-or-later.
 
 * **Valhall Native (Mali Fork):** Maintained by **NeeKinG**
 * **Bundled Mali GPU Driver:** **MaliSX2 0.7.0 (Valhall Fix v4)** (`Copyright (c) 2026 ARMSX2 and bmdhacks`, **MIT License**, https://github.com/bmdhacks/malisx2) built with **Mesa** (`MIT`), patched for Valhall Native (classic Mesa Valhall compiler default, cross-subqueue barrier fix, AFBC+CRC/multi-mip fixes, and UK 1.18 `MEM_ALLOC` fallback — special thanks to **DaviD Benner** for log diagnosis and fallback proposal).
