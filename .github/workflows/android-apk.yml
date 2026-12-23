@@ -1,0 +1,77 @@
+name: Android APK (development)
+
+on:
+  push:
+    branches:
+      - fix/shader-memory-spill
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android components
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            zsh cmake ninja-build curl unzip zip \
+            build-essential pkg-config libssl-dev \
+            zlib1g-dev clang
+
+      - name: Prepare environment
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "MSBuildEnableWorkloadResolver=false" >> "$GITHUB_ENV"
+
+      - name: Build native Android stage
+        run: |
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/nxpack"
+
+      - name: Build development APK
+        working-directory: android/app
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug \
+            -PnxApp=peanuts \
+            -PnxPackStage="$RUNNER_TEMP/nxpack/stage"
+
+      - name: Publish APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: valhall-native-arm64-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

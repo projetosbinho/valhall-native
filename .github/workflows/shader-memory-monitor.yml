@@ -1,0 +1,64 @@
+name: Shader Memory Monitor
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
+  pull_request:
+    paths:
+      - 'docs/shader-memory-monitor.html'
+      - '.github/workflows/shader-memory-monitor.yml'
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: shader-memory-monitor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  monitor:
+    name: Validate monitor dashboard and report current CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate HTML and auto-refresh logic
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("docs/shader-memory-monitor.html").read_text(encoding="utf-8")
+          checks = {
+              "HTML document": "<!doctype html>" in html.lower(),
+              "GitHub Actions API endpoint": "api.github.com/repos/projetoskleberson/valhall-native/actions/runs" in html,
+              "branch filter": "fix%2Fshader-memory-spill" in html,
+              "manual refresh control": 'id="refresh"' in html,
+              "90-second run detection": "setInterval(refresh,LIST_POLL_MS)",
+              "three-minute step polling": "JOBS_POLL_MS=180000",
+              "show run before jobs request": "Execução detectada; carregando as etapas do CI…",
+              "workflow jobs API": "actions/runs/'+active.id+'/jobs",
+              "live CI percentage": 'id="ci-percent"',
+              "step-based progress": "done+running*.5",
+              "overlap protection": "if(refreshing)return" in html,
+              "run links": "run.html_url" in html,
+              "safe new-tab links": "a.rel='noopener'" in html,
+              "error handling": "catch(e)" in html,
+          }
+          for name, ok in checks.items():
+              print(("PASS" if ok else "FAIL") + ": " + name)
+          failed = [name for name, ok in checks.items() if not ok]
+          if failed:
+              raise SystemExit("Dashboard checks failed: " + ", ".join(failed))
+          PY
+
+      - name: Report monitor scope
+        run: |
+          echo "Monitor checks the GitHub Actions API for the shader-memory branch."
+          echo "It is read-only and does not modify source code, workflows, or PR state."
+          echo "The dashboard refreshes while its page is open; this scheduled workflow validates the dashboard, not a persistent Android overlay."

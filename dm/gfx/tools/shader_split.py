@@ -82,6 +82,7 @@
 #   containers only, not whole (direct_targets, direct_file); its tables must still be the profile's, else the targeted scan of the whole files follows (log: 'direct split: ...')
 # Memory: the shaders are deduplicated by key as they are found (Shaders), and a large compressed container is inflated into a temporary file rather than memory (idrk_shaders); a file of
 #   RomFS over LARGE bytes prints 'progress: <done>/<total> <n>%' as it is read, when the scan runs in this process (J=1)
+#   Environment DM_SPLIT_CODE_SPILL_DIR=<dir>: put Unreal shader code spill files in this directory instead of the system temporary directory
 #   Environment DM_SPLIT_WORKER=<command> (the phone's split, PackService): the pool's workers (J > 1) are processes of that command, which runs Python as `python3 -c` does, fed over pipes
 #   (split_pool.py; the phone's Python has no python executable and no _multiprocessing: dm/peanuts/pack_worker's nxpack_worker through /system/bin/linker64); unset, concurrent.futures' process pool
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); dmsh_build uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see dmsh_build.py vs_pad)
@@ -93,8 +94,14 @@ import nup
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../games')); import game as _game
 from profile_guess import glsl_sources
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak
+import shader_code_spill
 import shader_readers   # the archive and container readers scan_file_in tries by magic (ssr_<name>.py beside this file)
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
+_CODE_SPILL: shader_code_spill.CodeSpill | None = None   # parent-process store for Unreal shader code; kept open through save()
+
+def code_spill():
+    if _CODE_SPILL is None: raise RuntimeError('shader code spill is not active')
+    return _CODE_SPILL
 # shader_groups is optional: without it every source is in the group "other" (group()). A profile of a game that draws through the Vulkan or OpenGL layer has none
 # (Hades, Balatro, Super Mario Galaxy 1 and 2): the split stopped with a KeyError before reading a file, so those games did not build (issue #1388)
 GROUPS, NOTE = GAME.pairs('shader_groups', ''), GAME.get('shader_note')
@@ -164,7 +171,11 @@ def key_ctl(ctl):
     return c[:KEY_SKIP[0]] + bytes(KEY_SKIP[1]) + c[KEY_SKIP[0] + KEY_SKIP[1]:] if KEY_SKIP[1] and KEY_SKIP[0] + KEY_SKIP[1] <= len(c) else c
 
 def skey(ctl, code):
-    return hashlib.sha256(key_ctl(ctl) + code).hexdigest()[:16]
+    if isinstance(code, shader_code_spill.CodeRef) and code.key is not None: return code.key
+    digest = hashlib.sha256()
+    digest.update(key_ctl(ctl))
+    digest.update(code)
+    return digest.hexdigest()[:16]
 
 def same_shader(a, b):
     """Two copies of one key hold the same shader: the code areas are equal, and so are the control sections up to their own length (control +0x20). Pokémon Legends: Z-A's UI layout archives
@@ -186,7 +197,11 @@ def shader_sig(ctl, code):
         n = n if 0x760 <= n <= len(ctl) else len(ctl)
         o, ln = KEY_SKIP
         c = b'C' + (ctl[:o] + ctl[o + ln:n] if ln and o + ln <= n else ctl[:n])
-    return hashlib.sha256(struct.pack('<QQ', len(code), len(c)) + code + c).digest()
+    digest = hashlib.sha256()
+    digest.update(struct.pack('<QQ', len(code), len(c)))
+    digest.update(code)
+    digest.update(c)
+    return digest.digest()
 
 def package_record(ctl, code):
     """A shader's record in the package: 'BTCDBTCD', +0x28 control length, +0x2c code length, padded to 0x38, then the code area and the control section"""
@@ -196,10 +211,22 @@ def package_record(ctl, code):
 EMPTY_RECORD = b'BTCDBTCD' + bytes(0x30)   # a shader whose code the package does not keep (DM_SPLIT_SELECTED): no code area, no control section; it keeps the map's numbering
 
 def record_problem(ctl, code):
-    """Why the shader's record would not read back as one record (dmsh_build.py cuts the package at each 'BTCDBTCD' and the record at the control magic), or None"""
-    rec = package_record(ctl, code)
-    if rec.find(CTL_MAGIC) != 0x38 + len(code): return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
-    if rec.count(b'BTCDBTCD') != 1: return 'the record separator appears inside the record'
+    """Why the shader's record would not read back as one record (dmsh_build.py cuts the package at each 'BTCDBTCD' and the record at the control magic), or None.
+
+    Inspect the two payloads directly: constructing package_record here duplicated
+    every large shader code area in RAM just to search for two short markers.
+    """
+    if code.find(CTL_MAGIC) >= 0 or not ctl.startswith(CTL_MAGIC):
+        return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
+    marker = b'BTCDBTCD'
+    if code.count(marker) or ctl.count(marker):
+        return 'the record separator appears inside the record'
+    # Also check a marker split across the code/control boundary without joining
+    # either (potentially multi-megabyte) payload.
+    edge = code[-7:] + ctl[:7]
+    boundary = min(len(code), 7)
+    if any(edge[i:i + 8] == marker for i in range(max(0, boundary - 7), boundary)):
+        return 'the record separator appears inside the record'
     return None
 
 def keep_set():
@@ -3170,22 +3197,36 @@ def ue_legacy_jobs(files, parts=64, mains=(), names=None):   # PEANUTS(upstream-
     paks = [(p, r) for p, r in files if p.endswith('.pak') and inline(p)]
     if not paks: return [], set()
     view, keys, mounts = {}, {}, {}   # PEANUTS(upstream-candidate): mounts for targeted member matching
+    label_of = lambda p, name: re.sub(r"^(\.\./)+", "", posixpath.normpath(mounts[p] + name))
+    def add_pak_members(p, r, pk, wanted=None):
+        for name in pk.files:
+            if pk.version == 6 and os.path.splitext(name)[1].lower() in UE_LEGACY_SKIP_EXTS: continue
+            if wanted is not None and label_of(p, name) not in wanted: continue
+            view[(os.path.dirname(p), posixpath.normpath(pk.mount + name))] = (p, r, name, pk.entry(name)['raw'])
+        for name in pk.deleted:
+            view.pop((os.path.dirname(p), posixpath.normpath(pk.mount + name)), None)
+    targeted = bool(names) and any(names.values())
+    opened = []
     for p, r in sorted(paks, key=lambda x: (x[1].endswith('_P.pak'), x[1])):   # patch paks last, so they replace; one view per pak folder (one per version given)
         try:   # all of a pak's names or none: a patch pak read halfway would still replace the base pak's files
             keys[p] = key_of(p); pk = uepak.Pak(p, keys[p]); mounts[p] = pk.mount
-            view.update({(os.path.dirname(p), posixpath.normpath(pk.mount + name)): (p, r, name, pk.entry(name)['raw']) for name in pk.files if pk.version != 6 or os.path.splitext(name)[1].lower() not in UE_LEGACY_SKIP_EXTS})   # PEANUTS(upstream-candidate): posixpath, pak paths use '/' on every host; skip pure non-shader asset extensions
-            for name in pk.deleted: view.pop((os.path.dirname(p), posixpath.normpath(pk.mount + name)), None)   # PEANUTS(upstream-candidate): a patch pak's deletion records hide the older copy, as in the engine (uepak.DELETED)
+            opened.append((p, r, keys[p]))
+            add_pak_members(p, r, pk, names.get(r, set()) if targeted else None)
         except (OSError, ValueError) as e: print(f'[RED] /{r}: the pak cannot be read ({e}); its shaders are left out', flush=True)
-    if names:   # PEANUTS(upstream-candidate): targeted UE legacy pak scan: read only the members named by shader_map.tsv (profile_differs falls back to full scan if anything differs)
-        label_of = lambda p, name: re.sub(r"^(\.\./)+", "", posixpath.normpath(mounts[p] + name))
-        keep = {k: v for k, v in view.items() if (m := names.get(v[1])) and label_of(v[0], v[2]) in m}
-        found_m = {(v[1], label_of(v[0], v[2])) for v in keep.values()}
+    if targeted:   # PEANUTS(upstream-candidate): targeted profile scan first; full scan remains the safe fallback
+        found_m = {(v[1], label_of(v[0], v[2])) for v in view.values()}
         want_m = {(r, m) for r, ms in names.items() for m in ms}
         if want_m and want_m <= found_m:
-            print(f'targeted UE pak: {len(keep):,} of {len(view):,} members hold the shaders of the profile\'s shader_map.tsv; only these are read', flush=True)
-            view = keep
+            print(f'targeted UE pak: {len(view):,} of {len(want_m):,} profile members found; only these are read', flush=True)
         elif want_m:
             print(f'[RED] targeted UE pak: {len(want_m - found_m):,} of the map\'s pak members were not found; every member is read', flush=True)
+            view.clear()
+            for p, r, pak_key in opened:
+                try:
+                    pk = uepak.Pak(p, pak_key)
+                    add_pak_members(p, r, pk)
+                except (OSError, ValueError) as e:
+                    print(f'[RED] /{r}: the pak cannot be read during full-scan fallback ({e}); its shaders are left out', flush=True)
     chunks, taken, folders = {}, {p for p, _ in paks}, {os.path.dirname(p) for p, _ in paks}
     for p, r in sorted(((p, r) for p, r in files if p.endswith('.utoc') and os.path.dirname(p) in folders), key=lambda x: uepak.mount_order(x[0])):
         try: t = uepak.Toc(p)
@@ -3944,7 +3985,7 @@ def separable_pairs(keys):
     All pairs would be 376 × 375 rows; the cover needs a few rows × 376. No single-stage vertex shader, no cover"""
     single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
     if not single: return set(), []
-    cover = pixel_input_cover({k: v[3] for k, v in keys.items() if v[1] == 'ps'})
+    cover = pixel_input_cover({k: (code_spill().read_prefix(v[3], 0x68) if isinstance(v[3], shader_code_spill.CodeRef) else v[3]) for k, v in keys.items() if v[1] == 'ps'})
     return {(v, p) for v in single for p in cover}, cover
 
 SMASH_ARC = struct.pack('<Q', 0xABCDEF9876543210)   # smash_arc.MAGIC (scan_file reads only the first bytes, without importing the reader)
@@ -4284,13 +4325,21 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p))): return m
     return None
 
-def ue_shaders(d, label):
+def ue_shaders(d, label, spill=None):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
     on the Mac with the game's own Oodle, uepak.py): each shader is an LSLG record holding one stage's code area and control section (uepak.lslg); the stage is the record's tag (SV vertex,
     SP pixel, SC compute), checked against the archive entry's frequency. The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs).
     Unreal Engine 5.6 for the Switch 2 (Orbitals: SF_GLSL_SWITCH2 / SP_GLSL_SWITCH2) keeps NVN2 records with no LSLG in the archives, as 5.4's cooked packages do (uepak.sage_record): the stage is
     then the record's own (nvn2_stage), checked against the frequency in Unreal Engine 5's numbering, where 1 and 2 are mesh and amplification (task) instead of hull and domain"""
     a, out = uepak.archive(d), []
+    def add(where, st, ctl, code):
+        if spill is None:
+            out.append((where, st, ctl, code)); return
+        key = skey(ctl, code)
+        item = entry(where, st, ctl, code, key)
+        ref = spill.put(item[3], key)
+        item = (item[0], item[1], item[2], ref, item[4])
+        out.append(item)
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
         s = d[a['code'] + off:a['code'] + off + size]
@@ -4300,7 +4349,7 @@ def ue_shaders(d, label):
             if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            add(f'{label}#UE{i}', st, bytes(ctl), bytes(code))
             continue
         if not rec:
             sage = uepak.sage_record(s)
@@ -4309,13 +4358,13 @@ def ue_shaders(d, label):
             if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
-            out.append((f'{label}#UE{i}', st, bytes(ctl), bytes(code)))
+            add(f'{label}#UE{i}', st, bytes(ctl), bytes(code))
             continue
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} has tag {tag} but frequency {fr}')
         why = check(label, st, ctl, code)
         if why: red(f'{label}: shader {i} ({st}): {why}')
-        out.append((f'{label}#UE{i}', st, ctl, code))
+        add(f'{label}#UE{i}', st, ctl, code)
     return out
 
 def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
@@ -4335,6 +4384,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     pairs = sorted(b for a, b, t in mesh_pairs if a == key)
     if not threads: return warn('control +0x58 thread count is 0')
     if st == 'ts': return {'local': [threads, 1, 1], 'shared': 0, 'mesh': [0, 0, payload], 'pair': pairs}
+    if isinstance(code, shader_code_spill.CodeRef): code = code_spill().read(code)
     # the planes follow the output map in attribute order, one plane per output component: the point size (byte 0x35 bit 3, attribute 0x6c: Ocarina of Time's
     # point meshes store it in plane 0, before position), position and the generic vectors. Any other output-map bit (the other system values before position at
     # 0x30..0x35 bits 0..2, colours / clip distances after the generics) would be a plane whose meaning is not known and shift every one after it: none in Mario
@@ -4346,7 +4396,7 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     layout = [maxv, maxp, payload, *planes]
     flats, reads = set(), set()
     for ps in pairs:
-        pcode = keys[ps][3] if ps in keys else b''
+        pcode = (code_spill().read_prefix(keys[ps][3], 0x38) if isinstance(keys[ps][3], shader_code_spill.CodeRef) else keys[ps][3]) if ps in keys else b''
         if len(pcode) < 0x38: continue
         imap = [(pcode[0x18 + i // 4] >> (i % 4 * 2)) & 3 for i in range(128)]
         flats.add(tuple(4 + i for i in range(128) if imap[i] == 1 and 4 + i not in planes))
@@ -4367,9 +4417,13 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
 
 def var_pairs(found):
     """(vertex key, pixel key) within the same BNSH variation; (vertex key, pixel key, 'prog') within the same BAHS program variation (bahs_variations).
-    The tables stay separate; dmsh_build.py pads against both, as the pipeline prebuild uses both. found: a list of (where, stage, control, code), or a Shaders"""
+    The tables stay separate; dmsh_build.py pads against both, as the pipeline prebuild uses both. found may contain raw four-tuples or prepared five-tuples."""
     var = collections.defaultdict(dict)
-    for where, st, key in (found.seen if isinstance(found, Shaders) else ((w, s, skey(c, k)) for w, s, c, k in found)):
+    if isinstance(found, Shaders):
+        seen = found.seen
+    else:
+        seen = ((item[0], item[1], skey(item[2], item[3])) for item in found)
+    for where, st, key in seen:
         g = where if '#var' in where else BAHS_VAR.get(where)
         if g: var[g][st] = key
     out = {(v['vs'], v['ps']) + (('prog',) if '#BAHS#prog' in g else ()) for g, v in var.items() if 'vs' in v and 'ps' in v}
@@ -4648,7 +4702,16 @@ def uniq_keys(found):
     s = Shaders(); s.extend(found); return s.uniq
 
 def last_entries(found):   # {key: entry} of the last copy of each key, unchecked (main's and the host's saved shaders, as before)
-    return {k: entry(w, s, c, code, k) for w, s, c, code in found for k in [skey(c, code)]}
+    out = {}
+    for item in found:
+        if len(item) == 5:  # already prepared and spilled by ue_shaders
+            w, st, ctl, code, _ = item
+            out[skey(ctl, code)] = item
+        else:
+            w, st, ctl, code = item
+            key = skey(ctl, code)
+            out[key] = entry(w, st, ctl, code, key)
+    return out
 
 def nso_image(path):   # an NSO's image (dm/tools/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
@@ -5062,7 +5125,9 @@ def path_list(arg):
 # PEANUTS begin: the split with the ooz Oodle decoder first, when one is given (ooz_split.py), and with the game's own decoder again when ooz's output is not
 # the profile's: its tables differ from the profile's, or the split stopped while ooz was in use. ooz's output is written only once its tables are the profile's
 def main():
+    global _CODE_SPILL
     import ooz_split
+    _CODE_SPILL = shader_code_spill.CodeSpill(os.environ.get('DM_SPLIT_CODE_SPILL_DIR'))
     prof, mains = GAME.table('shader_map.tsv'), path_list(sys.argv[2])
     try:
         if not ooz_split.begin(prof, mains, os.environ.get('DM_SPLIT_RESUME')): return save(*split_once())
@@ -5075,9 +5140,13 @@ def main():
         if why is None: return save(out, paths)
         oodle_close()
         ooz_split.off(why, prof, mains)
+        # The Oodle attempt's shader payloads are no longer referenced; reclaim spill space before fallback rescans.
+        if _CODE_SPILL is not None: _CODE_SPILL.reset()
         save(*split_once())
     finally:
-        oodle_close(); ooz_split.end()
+        try: oodle_close(); ooz_split.end()
+        finally:
+            if _CODE_SPILL is not None: _CODE_SPILL.close(); _CODE_SPILL = None
 
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys
@@ -5157,7 +5226,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         v1_names = []
         if not names:   # PEANUTS: version 1 archives (UE 4.20, Spyro Reignited Trilogy), zlib-compressed: decoded here, on the PC and on the phone alike (uepak.v1_archives)
             v1 = uepak.v1_archives(romfs, mains=[mainnso])
-            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
+            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}', _CODE_SPILL)
             names = v1_names = [nm for nm, _ in v1]
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
@@ -5170,7 +5239,13 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
         for nm in names:
-            if nm not in v1_names: found += ue_shaders(open(os.path.join(ued, nm), 'rb').read(), f'/ue_shaders/{nm}')   # PEANUTS: v1_names were taken above
+            if nm not in v1_names:
+                # PEANUTS: decoded Unreal shader archives can be multi-gigabyte; map the file so ue_shaders slices one shader at a time.
+                import mmap
+                with open(os.path.join(ued, nm), 'rb') as f:
+                    size = f.seek(0, 2)
+                    with mmap.mmap(f.fileno(), size, access=mmap.ACCESS_READ) as d:
+                        found += ue_shaders(d, f'/ue_shaders/{nm}', _CODE_SPILL)   # v1_names were taken above
         results.append(('main', last_entries(found), var_pairs(found), {}))
     for romfs in dlc_v:
         name = os.path.basename(os.path.normpath(romfs))
@@ -5562,7 +5637,13 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
         for (name, *_), key in zip(t['rows'], t['order']):
             _, _, ctl, code, (_, _, whole) = keys[key]
             if name not in outs: outs[name] = open(os.path.join(pkg, name), 'wb')
-            outs[name].write(package_record(ctl, code) if whole else EMPTY_RECORD); kept += whole
+            if not whole:
+                outs[name].write(EMPTY_RECORD)
+            elif isinstance(code, shader_code_spill.CodeRef):
+                shader_code_spill.write_package_record(code_spill(), code, ctl, outs[name])
+            else:
+                outs[name].write(package_record(ctl, code))
+            kept += whole
     finally:
         for f in outs.values(): f.close()
     sel = os.path.join(pkg, 'selected.txt')   # the keys whose code the package holds (DM_SPLIT_SELECTED): the phone's shaders step splits again when its selection needs others

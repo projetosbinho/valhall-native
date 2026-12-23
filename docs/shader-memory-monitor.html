@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101722">
+<title>Valhall Native · Shader Memory Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#101722;--panel:#182331;--line:#2a3b4e;--text:#e7eff8;--muted:#9fb0c2;--green:#55d6a1;--yellow:#ffd166;--red:#ff7272;--blue:#7ab8ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101722,#152334);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:16px;max-width:760px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px}h1{font-size:19px;margin:0}small,.muted{color:var(--muted)}.pill{border:1px solid var(--line);border-radius:99px;padding:4px 9px;font-size:11px;color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.progressrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.percent{font-size:30px;font-weight:750;color:var(--green)}.track{height:9px;background:#263648;border-radius:99px;overflow:hidden;margin:10px 0}.fill{height:100%;width:50%;background:linear-gradient(90deg,#31a978,#7be2b3);border-radius:99px}
+.runs{display:grid;gap:9px}.run{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:10px}.run a{color:var(--text);text-decoration:none;font-weight:600}.run a:hover{color:var(--blue)}.state{font-size:12px;white-space:nowrap}.success{color:var(--green)}.pending{color:var(--yellow)}.failure{color:var(--red)}.neutral{color:var(--muted)}
+button{background:#24384b;color:var(--text);border:1px solid #38516a;border-radius:10px;padding:8px 12px;font:inherit;cursor:pointer}button:hover{background:#304b64}.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+a.link{color:var(--blue)}.gates{display:grid;grid-template-columns:1fr 1fr;gap:8px}.gate{border:1px solid var(--line);border-radius:9px;padding:9px;color:var(--muted);font-size:12px}.gate strong{display:block;color:var(--text);font-size:13px}
+@media(max-width:420px){body{padding:10px}.gates{grid-template-columns:1fr}.percent{font-size:26px}}
+</style>
+</head>
+<body>
+<header><div><h1>⚡ Valhall Native</h1><small>Shader Memory · CI monitor</small></div><span class="pill" id="connection">iniciando…</span></header>
+<section class="panel">
+<div class="progressrow"><div><strong>Progresso técnico estimado</strong><br><small>Checklist ponderado no README · não é redução de RAM medida</small></div><div class="percent">50%</div></div>
+<div class="track"><div class="fill"></div></div>
+<small>Próximos marcos: testes de parser/fixtures reais, perfil de RAM no aparelho e revisão final.</small>
+</section>
+<section class="panel"><div class="progressrow"><div><strong>Progresso da execução CI</strong><br><small id="ci-detail">Aguardando dados das etapas do GitHub Actions…</small></div><div class="percent" id="ci-percent">—</div></div><div class="track"><div class="fill" id="ci-fill" style="width:0%"></div></div><small id="ci-stage">Este indicador conta etapas concluídas; não mede RAM nem progresso técnico do projeto.</small></section>
+<section class="panel"><strong>GitHub Actions · branch fix/shader-memory-spill</strong><p class="muted" id="summary">Buscando execuções recentes…</p><div class="runs" id="runs"></div>
+<div class="foot"><small id="updated">Ainda sem atualização</small><button id="refresh">Atualizar agora</button></div></section>
+<section class="panel"><strong>Marcos de aceitação</strong><div class="gates" style="margin-top:10px">
+<div class="gate"><strong class="success">Implementação + spill tests</strong>Implementado; revisão continua</div>
+<div class="gate"><strong class="success">Testes regressivos</strong>Dedicated spill/I-O checks</div>
+<div class="gate"><strong class="success">Build Android + proteção</strong>Últimos checks reportados como verdes</div>
+<div class="gate"><strong class="pending">Suite geral / importer</strong>Verificar conclusão e logs atuais</div>
+<div class="gate"><strong class="pending">Fixtures Pak/IoStore reais</strong>Validação ampliada pendente</div>
+<div class="gate"><strong class="pending">RAM real no Android</strong>Comparativo antes/depois pendente</div>
+</div></section>
+<div class="foot"><a class="link" href="https://github.com/projetoskleberson/valhall-native/actions">Todos os workflows ↗</a><a class="link" href="https://github.com/projetoskleberson/valhall-native/pull/1">PR #1 ↗</a><small>Detecção a cada 90 s · etapas a cada 3 min</small></div>
+<script>
+const API='https://api.github.com/repos/projetoskleberson/valhall-native/actions/runs?branch=fix%2Fshader-memory-spill&per_page=20';
+const el=id=>document.getElementById(id);
+let refreshing=false;
+let lastJobsFetch=0;
+const LIST_POLL_MS=90000;
+const JOBS_POLL_MS=180000;
+function status(run){if(run.status==='completed'){if(run.conclusion==='success')return ['Sucesso','success'];if(run.conclusion==='failure'||run.conclusion==='cancelled'||run.conclusion==='timed_out')return [run.conclusion==='failure'?'Falhou':run.conclusion,'failure'];if(run.conclusion==='skipped')return ['Ignorado','neutral'];return [run.conclusion||'Concluído','neutral'];}if(run.status==='in_progress'||run.status==='queued'||run.status==='waiting'||run.status==='pending'||run.status==='requested')return [run.status==='in_progress'?'Executando':'Na fila','pending'];return [run.status||'Desconhecido','neutral'];}
+function renderCI(pct,detail,stage){el('ci-percent').textContent=pct===null?'—':pct+'%';el('ci-fill').style.width=(pct===null?0:pct)+'%';el('ci-detail').textContent=detail;el('ci-stage').textContent=stage;}
+async function refresh(){if(refreshing)return;refreshing=true;el('connection').textContent='consultando…';el('summary').textContent='Consultando API pública do GitHub…';try{const res=await fetch(API,{cache:'no-store',headers:{'Accept':'application/vnd.github+json'}});if(!res.ok)throw new Error(res.status===403?'Limite de consultas da API; aguarde e tente novamente.':'GitHub API HTTP '+res.status);const data=await res.json();const runs=data.workflow_runs||[];el('runs').innerHTML='';if(!runs.length){el('summary').textContent='Nenhuma execução encontrada para essa branch.';renderCI(null,'Nenhuma execução encontrada.','Aguardando o próximo workflow.');}else{el('summary').textContent=runs.length+' execuções recentes · dados consultados diretamente no GitHub';for(const run of runs){const [label,cls]=status(run);const row=document.createElement('div');row.className='run';const a=document.createElement('a');a.href=run.html_url;a.target='_blank';a.rel='noopener';a.textContent=run.name+' #'+run.run_number;const s=document.createElement('span');s.className='state '+cls;s.textContent=label;row.append(a,s);el('runs').append(row);}
+const relevant=r=>/^(peanuts|Android host build)$/i.test(r.name);
+const active=runs.find(r=>relevant(r)&&r.status==='in_progress')||runs.find(r=>relevant(r)&&['queued','waiting','pending','requested'].includes(r.status));
+if(active){
+const [runLabel]=status(active);
+renderCI(null,active.name+' #'+active.run_number+' · '+runLabel,'Execução detectada; carregando as etapas do CI…');
+const now=Date.now();
+if(now-lastJobsFetch>=JOBS_POLL_MS){lastJobsFetch=now;const jr=await fetch('https://api.github.com/repos/projetoskleberson/valhall-native/actions/runs/'+active.id+'/jobs?per_page=100',{cache:'no-store',headers:{'Accept':'application/vnd.github+json'}});if(!jr.ok)throw new Error('Execução detectada, mas não foi possível ler as etapas (HTTP '+jr.status+').');const jd=await jr.json();const jobs=jd.jobs||[];const steps=jobs.flatMap(j=>j.steps||[]);const done=steps.filter(s=>s.status==='completed').length;const running=steps.filter(s=>s.status==='in_progress').length;const total=steps.length;const pct=total?Math.min(99,Math.round((done+running*.5)/total*100)):null;const current=steps.find(s=>s.status==='in_progress');renderCI(pct,pct===null?active.name+' · aguardando as primeiras etapas':active.name+' #'+active.run_number+' · '+done+'/'+total+' etapas concluídas',current?'Em execução: '+current.name:'Workflow detectado; aguardando a próxima etapa.');}
+}
+else{const last=runs.find(relevant);if(last&&last.status==='completed'&&last.conclusion==='success')renderCI(100,last.name+' #'+last.run_number+' · concluído com sucesso','Execução finalizada. O percentual representa etapas do CI, não RAM.');else renderCI(null,'Nenhuma execução de CI em andamento.','Aguardando o próximo workflow de testes ou build.');}}
+el('connection').textContent='online';el('updated').textContent='Atualizado: '+new Date().toLocaleString('pt-BR');}catch(e){el('connection').textContent='sem conexão';el('summary').textContent=e.message+' Os links diretos continuam disponíveis.';el('updated').textContent='Falha: '+new Date().toLocaleTimeString('pt-BR');}finally{refreshing=false;}}
+el('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,LIST_POLL_MS);
+</script>
+</body></html>

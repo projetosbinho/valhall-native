@@ -11,7 +11,9 @@
 // Job file: "DMOJ", u32 count, then per record u32 compressed length, u32 raw length and the compressed bytes. Output: "DMOR", u32 count, then per record u32 decoded length
 // (0 = failed) and the decoded bytes.
 #include "hle.h"
+#include <sys/types.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 // OodleLZ_Decompress is found in main by the name its profiler scope passes: the one function whose code takes the address of the NUL-terminated string "OodleLZ_Decompress" (adrp + add),
 // with its start from the module's .eh_frame_hdr. The string belongs to the Oodle library itself, so the rule holds whatever the engine: Octopath Traveler 0 1.0.5 (Unreal) main+0x4f77e10,
@@ -191,23 +193,41 @@ void dm_oodle_serve_maybe(int late) {
     dec_find("DM_OODLE_SERVE");
     if (late != (g_dec.lz5 != NULL)) return;
     enum { SLACK = 0x10000 };
-    size_t scratch_n = 16u << 20; uint8_t *scratch = malloc(scratch_n), *comp = NULL, *raw = NULL; size_t comp_cap = 0, raw_cap = 0; uint64_t n = 0, bad = 0;   // the decoder's work memory, as for a job
-    if (!scratch) die("DM_OODLE_SERVE: decoder memory");
+    size_t scratch_n = 16u << 20; uint8_t *scratch = malloc(scratch_n), *comp = NULL; size_t comp_cap = 0; uint64_t n = 0, bad = 0;   // the decoder's work memory, as for a job
+    FILE *comp_file = tmpfile(), *raw_file = tmpfile();
+    if (!scratch || !comp_file || !raw_file) die("DM_OODLE_SERVE: decoder or temporary input/output memory");
+    int comp_fd = fileno(comp_file), raw_fd = fileno(raw_file); uint8_t *raw = NULL; size_t raw_cap = 0;   // file-backed mappings avoid giant private input/output buffers
     LOG("DM_OODLE_SERVE: %s at main+%#llx, requests on stdin", g_dec.name, (unsigned long long)g_dec.off);
     for (;;) {
         uint64_t hdr[2];
         if (!read_all(0, hdr, sizeof hdr)) break;
         if (hdr[0] > (1ull << 32) || hdr[1] > (1ull << 32)) die("DM_OODLE_SERVE: request too large (%#llx → %#llx)", (unsigned long long)hdr[0], (unsigned long long)hdr[1]);
-        if (hdr[0] > comp_cap) { free(comp); comp_cap = hdr[0]; if (!(comp = malloc(comp_cap))) die("DM_OODLE_SERVE: input buffer"); }
-        if (hdr[1] + SLACK > raw_cap) { free(raw); raw_cap = hdr[1] + SLACK; if (!(raw = malloc(raw_cap))) die("DM_OODLE_SERVE: output buffer"); }
+        if (hdr[0] > comp_cap) {
+            if (comp) munmap(comp, comp_cap);
+            comp_cap = (size_t)(hdr[0] ? hdr[0] : 1);
+            if (ftruncate(comp_fd, (off_t)comp_cap)) die("DM_OODLE_SERVE: temporary input resize");
+            comp = mmap(NULL, comp_cap, PROT_READ | PROT_WRITE, MAP_SHARED, comp_fd, 0);
+            if (comp == MAP_FAILED) { comp = NULL; die("DM_OODLE_SERVE: temporary input mapping"); }
+        }
+        if (hdr[1] + SLACK > raw_cap) {
+            if (raw) munmap(raw, raw_cap);
+            raw_cap = (size_t)(hdr[1] + SLACK);
+            if (ftruncate(raw_fd, (off_t)raw_cap)) die("DM_OODLE_SERVE: temporary output resize");
+            raw = mmap(NULL, raw_cap, PROT_READ | PROT_WRITE, MAP_SHARED, raw_fd, 0);
+            if (raw == MAP_FAILED) { raw = NULL; die("DM_OODLE_SERVE: temporary output mapping"); }
+        }
         if (!read_all(0, comp, hdr[0])) die("DM_OODLE_SERVE: request cut short");
-        int64_t got = dec_run(comp, (int64_t)hdr[0], raw, (int64_t)hdr[1], scratch, (int64_t)scratch_n);
+        // Empty input or output has no valid Oodle payload; do not call the decoder with a NULL input mapping.
+        int64_t got = hdr[0] && hdr[1] ? dec_run(comp, (int64_t)hdr[0], raw, (int64_t)hdr[1], scratch, (int64_t)scratch_n) : -1;
         uint64_t out = got == (int64_t)hdr[1] ? (uint64_t)got : 0;
         if (!out && hdr[1] && bad++ < 8) LOG("[RED] DM_OODLE_SERVE: request %llu (%llu → %llu bytes) failed (decoder returned %lld)", (unsigned long long)n, (unsigned long long)hdr[0], (unsigned long long)hdr[1], (long long)got);
         write_all(1, &out, sizeof out);
-        if (out) write_all(1, raw, out);
+        if (out) write_all(1, raw, (size_t)out);
         n++;
     }
+    if (raw) munmap(raw, raw_cap);
+    if (comp) munmap(comp, comp_cap);
+    fclose(raw_file); fclose(comp_file); free(scratch);
     LOG("DM_OODLE_SERVE: %llu requests, %llu failed", (unsigned long long)n, (unsigned long long)bad);
     fflush(stderr); _exit(bad ? 1 : 0);
 }
