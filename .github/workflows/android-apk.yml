@@ -1,6 +1,9 @@
 name: Android APK (development)
 
 on:
+  push:
+    branches:
+      - fix/shader-memory-spill
   workflow_dispatch:
 
 permissions:
