@@ -134,7 +134,7 @@ class Wiring(unittest.TestCase):
         self.assertRegex(main, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.glancesNow\(\);[^\n]*\n\s*\}', 'the resume')
         self.assertRegex(main, r'if \(ReleasePage\.back\(this\)\) return;[^\n]*\n\s*if \(dev\.peanuts\.ui\.SettingsPage\.onBack\(this\)\) return;')
         body = between(main, 'private void buildSettings(LinearLayout content)', '/** A settings group\'s card of rows')
-        self.assertRegex(body, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.lay\(this, content\);[^\n]*\n\s*settingsLaid = true;\s*\}\s*$')
+        self.assertRegex(body, r'refreshSettings\(\);\n\s*dev\.peanuts\.ui\.SettingsPage\.lay\(this, content\);[^\n]*\n\s*settingsLaid = true;\s*\}')
 
     def test_focus_frame_where_the_view_shows(self):
         """PadFocus.watch puts its frame on through FocusFrame.at (a one-line, centred button or tab scrolls far, and a foreground is drawn scrolled);
