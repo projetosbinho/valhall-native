@@ -12,23 +12,9 @@ android {
         minSdk = 23
         targetSdk = 32
         versionCode = 5
-        versionName = "0.5-stable-signature"
+        versionName = "0.5-prototype"
     }
 
-    signingConfigs {
-        create("stableDebug") {
-            storeFile = file("valhall-debug.keystore")
-            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "valhall-debug"
-            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-        }
-    }
-
-    buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("stableDebug")
-        }
-    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
