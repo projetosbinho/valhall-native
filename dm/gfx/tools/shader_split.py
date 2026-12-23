@@ -172,7 +172,10 @@ def key_ctl(ctl):
 
 def skey(ctl, code):
     if isinstance(code, shader_code_spill.CodeRef) and code.key is not None: return code.key
-    return hashlib.sha256(key_ctl(ctl) + code).hexdigest()[:16]
+    digest = hashlib.sha256()
+    digest.update(key_ctl(ctl))
+    digest.update(code)
+    return digest.hexdigest()[:16]
 
 def same_shader(a, b):
     """Two copies of one key hold the same shader: the code areas are equal, and so are the control sections up to their own length (control +0x20). Pokémon Legends: Z-A's UI layout archives
@@ -194,7 +197,11 @@ def shader_sig(ctl, code):
         n = n if 0x760 <= n <= len(ctl) else len(ctl)
         o, ln = KEY_SKIP
         c = b'C' + (ctl[:o] + ctl[o + ln:n] if ln and o + ln <= n else ctl[:n])
-    return hashlib.sha256(struct.pack('<QQ', len(code), len(c)) + code + c).digest()
+    digest = hashlib.sha256()
+    digest.update(struct.pack('<QQ', len(code), len(c)))
+    digest.update(code)
+    digest.update(c)
+    return digest.digest()
 
 def package_record(ctl, code):
     """A shader's record in the package: 'BTCDBTCD', +0x28 control length, +0x2c code length, padded to 0x38, then the code area and the control section"""
@@ -204,10 +211,22 @@ def package_record(ctl, code):
 EMPTY_RECORD = b'BTCDBTCD' + bytes(0x30)   # a shader whose code the package does not keep (DM_SPLIT_SELECTED): no code area, no control section; it keeps the map's numbering
 
 def record_problem(ctl, code):
-    """Why the shader's record would not read back as one record (dmsh_build.py cuts the package at each 'BTCDBTCD' and the record at the control magic), or None"""
-    rec = package_record(ctl, code)
-    if rec.find(CTL_MAGIC) != 0x38 + len(code): return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
-    if rec.count(b'BTCDBTCD') != 1: return 'the record separator appears inside the record'
+    """Why the shader's record would not read back as one record (dmsh_build.py cuts the package at each 'BTCDBTCD' and the record at the control magic), or None.
+
+    Inspect the two payloads directly: constructing package_record here duplicated
+    every large shader code area in RAM just to search for two short markers.
+    """
+    if code.find(CTL_MAGIC) >= 0 or not ctl.startswith(CTL_MAGIC):
+        return 'the control magic appears in the code area, dmsh_build would split the record wrongly'
+    marker = b'BTCDBTCD'
+    if code.count(marker) or ctl.count(marker):
+        return 'the record separator appears inside the record'
+    # Also check a marker split across the code/control boundary without joining
+    # either (potentially multi-megabyte) payload.
+    edge = code[-7:] + ctl[:7]
+    boundary = min(len(code), 7)
+    if any(edge[i:i + 8] == marker for i in range(max(0, boundary - 7), boundary)):
+        return 'the record separator appears inside the record'
     return None
 
 def keep_set():
