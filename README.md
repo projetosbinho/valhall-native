@@ -80,3 +80,5 @@ Valhall Native is released under **GPL-3.0**.
 * **Frame Generation:** **ZeroFG** (`Apache-2.0`) and `lsfg-vk` / **Eden** components (`GPL-3.0-or-later`).
 * **Upstream Lineage:** Fork of **Peanuts Native** (`igawa6`, GPL-3.0) and **Banana Native** (`moceure`, GPL-3.0), based on **nxnative** (`seedds`, MIT).
 * See [UPSTREAM_README.md](UPSTREAM_README.md), [android/NOTICE.md](android/NOTICE.md), and [dm/third_party/README.md](dm/third_party/README.md) for full upstream documentation and third-party licenses.
+
+<!-- Temporary baseline CI trigger; no product change. -->
