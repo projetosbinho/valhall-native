@@ -71,6 +71,12 @@ class CodeSpill:
             raise
         return CodeRef(offset, len(view), key)
 
+    def reset(self) -> None:
+        """Discard all stored payloads before retrying a complete split pass."""
+        self._check_open()
+        self._file.seek(0)
+        self._file.truncate()
+
     def _validate(self, ref: CodeRef) -> None:
         if not isinstance(ref, CodeRef):
             raise TypeError("expected a CodeRef")
