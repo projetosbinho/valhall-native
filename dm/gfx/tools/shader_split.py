@@ -5121,6 +5121,8 @@ def main():
         if why is None: return save(out, paths)
         oodle_close()
         ooz_split.off(why, prof, mains)
+        # The Oodle attempt's shader payloads are no longer referenced; reclaim spill space before fallback rescans.
+        if _CODE_SPILL is not None: _CODE_SPILL.reset()
         save(*split_once())
     finally:
         try: oodle_close(); ooz_split.end()
