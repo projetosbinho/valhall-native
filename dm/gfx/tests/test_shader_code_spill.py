@@ -132,6 +132,17 @@ class CodeSpillTests(unittest.TestCase):
         expected.extend(control)
         self.assertEqual(bytes(output.data), bytes(expected))
 
+    def test_reset_reclaims_old_payload_ranges_for_retry(self):
+        with CodeSpill() as spill:
+            old = spill.put(b"first decoder attempt")
+            spill.reset()
+            self.assertEqual(spill._file.seek(0, 2), 0)
+            new = spill.put(b"fallback decoder")
+            self.assertEqual(new.offset, 0)
+            self.assertEqual(spill.read(new), b"fallback decoder")
+            with self.assertRaises(ValueError):
+                spill.read(old)
+
     def test_empty_payload(self):
         with CodeSpill() as spill:
             ref = spill.put(b"")
